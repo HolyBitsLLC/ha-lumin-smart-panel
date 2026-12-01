@@ -11,6 +11,7 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 - **Local-first communication**: Talks directly to panels on your LAN via HTTPS (port 443), with automatic cloud fallback
 - **Real-time power via WebSocket**: Live per-circuit wattage updated every 1–2 seconds (local ws://panel:8085 or cloud wss://ws.luminsmart.com)
 - **Energy dashboard ready**: Per-circuit and whole-panel kWh sensors with `total_increasing` state class for HA's Energy dashboard
+- **Staleness-aware**: a WebSocket that stops delivering makes its entities go `unknown` instead of holding a frozen wattage, and the gap is left out of the energy totals rather than integrated
 - **Multi-panel support**: Discover and manage multiple Lumin Smart Panels from one integration
 - **Circuit control**: Toggle individual circuit relays on/off
 - **Automatic token refresh**: the stored Auth0 refresh token is exchanged for a new access token before expiry, on any 401, and at startup — so a Home Assistant restart after downtime recovers without re-entering anything
@@ -37,6 +38,12 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 | `sensor` | `sensor.lumin_{panel}_total_energy` | Accumulated whole-panel energy (kWh) — use for Grid Consumption |
 | `binary_sensor` | `binary_sensor.lumin_{panel}_connectivity` | Panel reachable on local network |
 
+Circuits the panel reports as `hidden` (an internal auxiliary CT, an unused
+line) still get their power and energy entities, but they are **disabled by
+default**. They are not real loads, so they are kept out of the Energy
+dashboard's "individual devices" list; enable one from the entity registry if
+you want it.
+
 ## Energy Dashboard Setup
 
 1. Go to **Settings → Dashboards → Energy**
@@ -44,6 +51,42 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 3. Under **Individual Devices**, add per-circuit `{Circuit} Energy` sensors
 4. The integration accumulates kWh from live WebSocket power readings using trapezoidal integration
 5. Totals persist across HA restarts via `RestoreEntity`
+
+## Site topology note — nested panels
+
+If one Lumin panel is fed **through** another panel (a sub-panel whose feeder is
+metered by the upstream panel's main CT), then:
+
+- **only the upstream panel's `Total Energy` represents whole-home load.**
+  The downstream panel's total is a *subset* of the upstream total;
+- adding both to **Grid Consumption**, or summing them, double-counts every kWh
+  the downstream panel records.
+
+This is a fact about the site wiring, not something the integration can detect:
+nesting is not reported in either panel's data and the two panels share no
+topology metadata. Configure it yourself — pick the upstream panel's
+`Total Energy` for Grid Consumption, and use per-circuit energy sensors (from
+either panel) for Individual Devices.
+
+## Stale readings — why a total can go `unknown`
+
+Live power arrives over each panel's own WebSocket every 1–2 seconds. If that
+stream stops — the connection stalls, the panel drops off the LAN, the panel
+reboots — the integration does **not** keep showing the last number:
+
+- a reading older than **60 seconds** is treated as unknown;
+- `{Panel} Total Power` and `{Panel} Total Energy` become `unavailable` for that
+  panel (their values are no longer published as current);
+- per-circuit power sensors read `unknown` instead of a frozen wattage;
+- energy accumulation **stops** for the gap and resumes from a fresh baseline
+  when readings return. The outage is never back-filled with the last known
+  power, and an interval longer than two minutes is skipped rather than
+  integrated at one value.
+
+This is deliberate. A quiet stream is unknown load, and a frozen reading that
+keeps accumulating kWh corrupts the statistics permanently. A total that stays
+`unavailable` means that panel's WebSocket is not delivering — check the
+panel's connectivity; the other panel's data is unaffected.
 
 ## Setup
 

@@ -26,6 +26,7 @@ import asyncio
 import importlib
 import json
 import pathlib
+import time
 import types
 
 import pytest
@@ -108,6 +109,12 @@ def prime(coordinator, circuits, readings):
     coordinator.data = {"panels": {GUID: {"circuits": circuits, "available": True}}}
     coordinator.client = types.SimpleNamespace(panels={GUID: _Panel(GUID)})
     coordinator._live_power = dict(readings)
+    # Readings must carry an arrival time to count as fresh (see
+    # POWER_READING_STALE_SECONDS); these tests are about the aggregation math,
+    # so timestamp every reading "now".
+    coordinator._live_power_at = {
+        str(circuit_id): time.monotonic() for circuit_id in readings
+    }
     coordinator._rebuild_pair_map(circuits)
     return coordinator
 
