@@ -25,7 +25,15 @@ Usage:
 Versioning follows release-please's `DefaultVersioningStrategy` with the
 `bump-minor-pre-major` / `bump-patch-for-minor-pre-major` flags read from
 `release-please-config.json`, so the version numbers stay what they were under
-the release-PR model.
+the release-PR model. Because both flags are true and the project is pre-1.0,
+the effective rules here are: breaking -> minor, `feat` -> patch, anything else
+-> patch. In particular `feat` does NOT bump the minor version.
+
+Minimum interpreter: Python 3.8. The self-hosted runner that actually executes
+this file has 3.8 (`/usr/lib/python3.8`), so do not use anything newer:
+`datetime.UTC` (3.11+), `zoneinfo` (3.9+), `str.removeprefix` (3.9+),
+`match` (3.10+), runtime `X | Y` unions (3.10+) or `dict | dict` (3.9+).
+`tests/test_release_script.py` pins the `datetime` import style for this reason.
 """
 
 from __future__ import annotations
@@ -36,7 +44,11 @@ import os
 import re
 import subprocess
 import sys
-from datetime import UTC, datetime
+
+# `datetime.UTC` is 3.11+ and raises ImportError at module import time on the
+# runner's 3.8, which killed both `plan` and `apply`. `timezone.utc` works
+# everywhere this script runs.
+from datetime import datetime, timezone
 from pathlib import Path
 
 CONFIG_PATH = "release-please-config.json"
@@ -352,7 +364,10 @@ def cmd_apply(args: argparse.Namespace, root: Path) -> int:
     repo = args.repo or os.environ.get("GITHUB_REPOSITORY", "")
     if not repo:
         raise SystemExit("set --repo or GITHUB_REPOSITORY")
-    date = args.date or datetime.now(UTC).strftime("%Y-%m-%d")
+    # `noqa: UP017` is deliberate: ruff's "use datetime.UTC" autofix would
+    # reintroduce the exact 3.11-only construct that broke every release on the
+    # runner's 3.8. tests/test_release_script.py fails if this regresses.
+    date = args.date or datetime.now(timezone.utc).strftime("%Y-%m-%d")  # noqa: UP017
     section = changelog_section(new_version, previous, commits, repo, date)
     if prepend_changelog(root, section, new_version):
         changed.append(CHANGELOG_PATH)

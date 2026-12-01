@@ -36,7 +36,13 @@ jobs:
         with:
           python-version: "3.12"
       - run: pip install pytest pytest-cov aiohttp
-      - run: pytest --cov=custom_components/lumin --cov-report=xml -v || echo "No tests yet"
+      - name: Run the test suite
+        # No `|| echo "No tests yet"` fallback: it reported EVERY failure — a
+        # red assertion and a collection/import error alike — as a green step,
+        # which is the same class of masking bug as the `| tee` in release.yaml.
+        # pytest exits 5 when it collects nothing, and that is worth failing on
+        # too: a suite that silently disappears should not look healthy.
+        run: pytest --cov=custom_components/lumin --cov-report=xml -v
       - uses: codecov/codecov-action@b9fd7d16f6d7d1b5d2bec1a2887e65ceed900238 # v4.6.0
         if: always()
 
