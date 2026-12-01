@@ -25,6 +25,7 @@ installation-independent formula and edge-case coverage.
 import asyncio
 import importlib
 import pathlib
+import time
 import types
 
 import pytest
@@ -70,6 +71,11 @@ def coordinator(pkg):
     }
     coord.client = types.SimpleNamespace(panels={GUID: _Panel(GUID)})
     coord._live_power = panel.live_power()
+    # Timestamp the captured snapshot "now": these tests pin the aggregation
+    # math, and a reading without an arrival time is treated as stale.
+    coord._live_power_at = {
+        circuit_id: time.monotonic() for circuit_id in coord._live_power
+    }
     coord._rebuild_pair_map(panel.CIRCUITS)
     return coord
 

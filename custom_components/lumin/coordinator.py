@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import logging
+import time
 from datetime import timedelta
 from typing import Any
 
@@ -20,6 +21,17 @@ from .const import DEFAULT_SCAN_INTERVAL, DOMAIN
 from .websocket import LuminWebSocketClient
 
 _LOGGER = logging.getLogger(__name__)
+
+# How long a WebSocket reading stays usable, in seconds.
+#
+# The panel streams power every 1-2 seconds, so a reading that has not been
+# refreshed for a full minute is not "the current draw" any more. It must read
+# as unknown rather than as its last value: a stalled stream was observed for
+# 17+ minutes on a real panel, during which the integration published a frozen
+# 2268 W as available and integrated it into permanent energy statistics. 60 s
+# is long enough to ride out a lost/retransmitted frame or a reconnect backoff
+# hop, and short enough that a dead stream stops counting within a minute.
+POWER_READING_STALE_SECONDS = 60
 
 
 class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
@@ -44,6 +56,10 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         self.client = client
         # Live power readings: {circuit_id_str: watts}
         self._live_power: dict[str, float] = {}
+        # When each reading arrived, on the monotonic clock:
+        # {circuit_id_str: time.monotonic()}. Kept beside `_live_power` so a
+        # stalled WebSocket can be told apart from a genuinely steady load.
+        self._live_power_at: dict[str, float] = {}
         self._ws_clients: list[LuminWebSocketClient] = []
         # Pairing, taken from the panel's own circuit metadata (the `pair`
         # object on each circuit). Never configured in Home Assistant: a pair
@@ -124,7 +140,10 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
     @callback
     def _handle_power_readings(self, readings: dict[str, float]) -> None:
         """Called when a WS power reading arrives."""
+        now = time.monotonic()
         self._live_power.update(readings)
+        for circuit_id in readings:
+            self._live_power_at[circuit_id] = now
         self.async_set_updated_data(self.data)
 
     @callback
@@ -135,9 +154,81 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         # Trigger a coordinator update so entities refresh
         self.async_set_updated_data(self.data)
 
+    def _fresh_reading(
+        self, circuit_id: int | str, now: float | None = None
+    ) -> float | None:
+        """Latest reading for one leg, or None when it is too old to trust.
+
+        A reading that has not arrived within `POWER_READING_STALE_SECONDS` is
+        unknown, not last-known. Returning the last value forever is what let a
+        quiet panel publish a frozen wattage as available and integrate it into
+        permanent energy statistics.
+        """
+        circuit_id = str(circuit_id)
+        value = self._live_power.get(circuit_id)
+        if value is None:
+            return None
+        seen_at = self._live_power_at.get(circuit_id)
+        if seen_at is None:
+            return None
+        if now is None:
+            now = time.monotonic()
+        if (now - seen_at) > POWER_READING_STALE_SECONDS:
+            return None
+        return value
+
     def _own_power(self, circuit_id: int | str) -> float | None:
         """Latest raw reading for one leg, without its paired leg."""
-        return self._live_power.get(str(circuit_id))
+        return self._fresh_reading(circuit_id)
+
+    def panel_is_fresh(self, guid: str) -> bool:
+        """True when this panel is still delivering usable readings.
+
+        Freshness is judged from the circuits that carry the panel total: its
+        main circuit(s) when it has one (plus each main's paired leg, because
+        the total sums the two), otherwise every logical circuit. A circuit
+        that has never reported at all is only fatal for a main — a branch
+        circuit with no CT contributes 0 W and no reading is due. A circuit
+        that reported and then went quiet makes the panel stale.
+        """
+        circuits = self.get_circuits(guid)
+        if not circuits:
+            return False
+
+        now = time.monotonic()
+        mains = [circuit for circuit in circuits if circuit.get("main")]
+        if mains:
+            for circuit in mains:
+                if self._fresh_reading(circuit["id"], now) is None:
+                    return False
+                pair_id = self._pair_of.get(str(circuit["id"]))
+                if pair_id is not None and self._stale_leg(pair_id, now):
+                    return False
+            return True
+
+        seen_any = False
+        for circuit in circuits:
+            if self.is_pair_leg(circuit["id"]):
+                continue
+            circuit_id = str(circuit["id"])
+            if self._fresh_reading(circuit_id, now) is not None:
+                seen_any = True
+            elif circuit_id in self._live_power_at:
+                return False
+            pair_id = self._pair_of.get(circuit_id)
+            if pair_id is not None:
+                if self._fresh_reading(pair_id, now) is not None:
+                    seen_any = True
+                elif self._stale_leg(pair_id, now):
+                    return False
+        return seen_any
+
+    def _stale_leg(self, circuit_id: str, now: float) -> bool:
+        """True when a leg has reported before and has now gone quiet."""
+        return (
+            circuit_id in self._live_power_at
+            and self._fresh_reading(circuit_id, now) is None
+        )
 
     def get_live_power(self, circuit_id: int) -> float | None:
         """Latest live power for a circuit, summing its paired leg.
@@ -152,7 +243,7 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             return None
         pair_id = self._pair_of.get(str(circuit_id))
         if pair_id is not None:
-            leg = self._live_power.get(pair_id)
+            leg = self._fresh_reading(pair_id)
             if leg is not None:
                 own += leg
         return own
@@ -177,7 +268,7 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                 total += self._own_power(circuit["id"]) or 0.0
                 pair_id = self._pair_of.get(str(circuit["id"]))
                 if pair_id is not None:
-                    total += self._live_power.get(pair_id) or 0.0
+                    total += self._fresh_reading(pair_id) or 0.0
             return total
 
         total = 0.0
@@ -208,7 +299,7 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
             total += multiplier * (self._own_power(circuit["id"]) or 0.0)
             pair_id = self._pair_of.get(str(circuit["id"]))
             if pair_id is not None:
-                total += multiplier * (self._live_power.get(pair_id) or 0.0)
+                total += multiplier * (self._fresh_reading(pair_id) or 0.0)
         return total
 
     def get_circuit_power(self, guid: str, circuit_id: int) -> float | None:
@@ -220,9 +311,9 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         """
         circuit = self.get_circuit(guid, circuit_id)
         if circuit is not None and circuit.get("main"):
-            # Nothing has streamed yet: report unknown rather than a
-            # confident 0 W from an empty aggregate.
-            if not self._live_power:
+            # Nothing is streaming: report unknown rather than a confident 0 W
+            # from an empty aggregate, or a frozen number from a dead stream.
+            if not self.panel_is_fresh(guid):
                 return None
             return self.get_everything_else(guid)
         return self.get_live_power(circuit_id)

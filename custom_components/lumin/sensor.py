@@ -19,6 +19,10 @@ duplicate setup in Home Assistant. The `multiplier` field is a sign for the
 
 The Energy sensors use state_class TOTAL_INCREASING so they appear in
 Home Assistant's Energy dashboard for grid consumption and per-device tracking.
+
+Both integrators only accumulate while the panel is actually delivering
+readings, and they forget their baseline across a gap. A quiet WebSocket is
+therefore a gap in the statistics, never a frozen wattage counted as load.
 """
 
 from __future__ import annotations
@@ -44,6 +48,15 @@ from .const import DOMAIN
 from .coordinator import LuminDataCoordinator
 
 _LOGGER = logging.getLogger(__name__)
+
+# Longest interval the energy integrators will average over, in seconds.
+#
+# dt is otherwise unbounded: when callbacks stop for a while (a stalled
+# WebSocket, a busy event loop, a suspended host) the next update would
+# integrate the entire gap at one power value. A gap longer than this is not a
+# valid interval — it is unknown load — so it is skipped entirely and the
+# baseline is reset instead of averaged across.
+MAX_INTEGRATION_INTERVAL_SECONDS = 120
 
 
 async def async_setup_entry(
@@ -114,6 +127,13 @@ class LuminCircuitPowerSensor(
         circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
         self._attr_unique_id = f"lumin_{panel.guid}_{self._circuit_id}_power"
         self._attr_name = f"{circuit_name} Power"
+        # Hidden circuits are panel-internal (an auxiliary CT, an unused line).
+        # They are registered but disabled by default: the entity exists if a
+        # user enables it, nothing is deleted from the registry, and they stay
+        # out of the Energy dashboard's "individual devices" list. Skipping
+        # creation instead would orphan an already-registered entity and could
+        # never create one if the circuit is later unhidden without a reload.
+        self._attr_entity_registry_enabled_default = not circuit.get("hidden", False)
         self._attr_native_value = coordinator.get_circuit_power(
             panel.guid, self._circuit_id
         )
@@ -133,8 +153,10 @@ class LuminCircuitPowerSensor(
         power = self.coordinator.get_circuit_power(
             self._panel.guid, self._circuit_id
         )
-        if power is not None:
-            self._attr_native_value = round(power, 1)
+        # None when the reading has gone stale (see
+        # `POWER_READING_STALE_SECONDS`). Writing it through turns the entity
+        # into `unknown` instead of leaving the last value frozen on screen.
+        self._attr_native_value = None if power is None else round(power, 1)
         circuit = self.coordinator.get_circuit(self._panel.guid, self._circuit_id)
         if circuit:
             circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
@@ -255,6 +277,8 @@ class LuminCircuitEnergySensor(
         circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
         self._attr_unique_id = f"lumin_{panel.guid}_{self._circuit_id}_energy"
         self._attr_name = f"{circuit_name} Energy"
+        # Hidden circuits are not real loads; see LuminCircuitPowerSensor.
+        self._attr_entity_registry_enabled_default = not circuit.get("hidden", False)
         self._total_energy: float = 0.0
         self._last_power: float | None = None
         self._last_update: float | None = None
@@ -288,32 +312,51 @@ class LuminCircuitEnergySensor(
             # the integrator so unpairing later does not jump the total.
             self._last_power = None
             self._last_update = None
+            self._update_name()
             self.async_write_ha_state()
             return
 
         power = self.coordinator.get_circuit_power(
             self._panel.guid, self._circuit_id
         )
-        if power is not None and power >= 0:
-            now = time.monotonic()
-            if self._last_power is not None and self._last_update is not None:
-                dt_hours = (now - self._last_update) / 3600.0
-                # Trapezoidal integration: average of last and current reading
-                avg_power = (self._last_power + power) / 2.0
-                energy_kwh = avg_power * dt_hours / 1000.0
-                if energy_kwh > 0:
-                    self._total_energy += energy_kwh
-            self._last_power = power
-            self._last_update = now
-            self._attr_native_value = round(self._total_energy, 3)
-        # Update name in case circuit was renamed
+        if power is None:
+            # No usable reading: the circuit has never streamed or its reading
+            # has gone stale. Skip the interval and forget the baseline, so the
+            # gap is never back-filled with the last value on recovery.
+            self._last_power = None
+            self._last_update = None
+            self._update_name()
+            self.async_write_ha_state()
+            return
+
+        now = time.monotonic()
+        if self._last_power is not None and self._last_update is not None:
+            dt = now - self._last_update
+            if dt <= MAX_INTEGRATION_INTERVAL_SECONDS:
+                # A leg can report a negative wattage: CT noise around zero, or
+                # a reversed CT. That is not negative consumption, so each
+                # sample is clamped to zero. The baseline is advanced below in
+                # every case — skipping the update on a negative sample would
+                # make the next positive one integrate this whole interval at
+                # the old value.
+                avg_power = (max(self._last_power, 0.0) + max(power, 0.0)) / 2.0
+                self._total_energy += avg_power * dt / 3600.0 / 1000.0
+            # dt > cap: too long to average across, so the interval is skipped.
+
+        self._last_power = power
+        self._last_update = now
+        self._attr_native_value = round(self._total_energy, 3)
+        self._update_name()
+        self.async_write_ha_state()
+
+    def _update_name(self) -> None:
+        """Track a circuit rename without a reload."""
         circuit = self.coordinator.get_circuit(
             self._panel.guid, self._circuit_id
         )
         if circuit:
             circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
             self._attr_name = f"{circuit_name} Energy"
-        self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
@@ -359,13 +402,21 @@ class LuminPanelTotalPowerSensor(
 
     @callback
     def _handle_coordinator_update(self) -> None:
-        total = self.coordinator.get_panel_power(self._panel.guid) or 0.0
-        self._attr_native_value = round(total, 0)
+        if not self.coordinator.panel_is_fresh(self._panel.guid):
+            # A quiet WebSocket is unknown load, not the last number again.
+            self._attr_native_value = None
+            self.async_write_ha_state()
+            return
+        total = self.coordinator.get_panel_power(self._panel.guid)
+        self._attr_native_value = None if total is None else round(total, 0)
         self.async_write_ha_state()
 
     @property
     def available(self) -> bool:
-        return self.coordinator.is_panel_available(self._panel.guid)
+        return (
+            self.coordinator.is_panel_available(self._panel.guid)
+            and self.coordinator.panel_is_fresh(self._panel.guid)
+        )
 
 
 class LuminPanelTotalEnergySensor(
@@ -420,19 +471,39 @@ class LuminPanelTotalEnergySensor(
     @callback
     def _handle_coordinator_update(self) -> None:
         # Integrate the same quantity the Total Power sensor displays, so the
-        # two panel-level entities always agree.
-        total_power = self.coordinator.get_panel_power(self._panel.guid) or 0.0
+        # two panel-level entities always agree. Only integrate while the panel
+        # is actually reporting: `_handle_power_readings()` publishes updates
+        # for EVERY panel, so another panel's traffic alone would otherwise
+        # keep accruing energy for this one at its last value.
+        if not self.coordinator.panel_is_fresh(self._panel.guid):
+            self._last_total_power = None
+            self._last_update = None
+            self.async_write_ha_state()
+            return
+
+        total_power = self.coordinator.get_panel_power(self._panel.guid)
+        if total_power is None:
+            self._last_total_power = None
+            self._last_update = None
+            self.async_write_ha_state()
+            return
 
         now = time.monotonic()
         if (
             self._last_total_power is not None
             and self._last_update is not None
         ):
-            dt_hours = (now - self._last_update) / 3600.0
-            avg_power = (self._last_total_power + total_power) / 2.0
-            energy_kwh = avg_power * dt_hours / 1000.0
-            if energy_kwh > 0:
-                self._total_energy += energy_kwh
+            dt = now - self._last_update
+            if dt <= MAX_INTEGRATION_INTERVAL_SECONDS:
+                # Clamp the average explicitly: a panel total can read slightly
+                # negative (CT noise, or a leg reversed at install) and that is
+                # never negative consumption. Stating the clamp is clearer than
+                # discarding the interval after the trapezoid.
+                avg_power = max(
+                    (self._last_total_power + total_power) / 2.0, 0.0
+                )
+                self._total_energy += avg_power * dt / 3600.0 / 1000.0
+            # dt > cap: a gap this long is not a valid interval; skip it.
 
         self._last_total_power = total_power
         self._last_update = now
@@ -441,4 +512,7 @@ class LuminPanelTotalEnergySensor(
 
     @property
     def available(self) -> bool:
-        return self.coordinator.is_panel_available(self._panel.guid)
+        return (
+            self.coordinator.is_panel_available(self._panel.guid)
+            and self.coordinator.panel_is_fresh(self._panel.guid)
+        )
