@@ -6,10 +6,10 @@ Everything here is **synthetic**. It is not captured from a panel and it does
 not describe any installation. A real panel whose WebSocket has stalled cannot
 be replayed from a captured snapshot, because the defect is about *time*: the
 last value must stop counting once it is old. The synthetic panel therefore
-exists to drive the clock, and the numbers (a 2200 W main + a 68 W paired leg =
-2268 W, the frozen figure from the real incident) are chosen to be obvious,
-not authoritative. The captured-panel golden parity lives in
-`test_pair_power_real_panel.py`; the installation-independent formulas live in
+exists to drive the clock, and the numbers (a 1200 W main + a 50 W paired leg =
+1250 W) are chosen to be obviously synthetic, not authoritative. The
+frozen-payload golden parity lives in
+`test_pair_power_golden.py`; the installation-independent formulas live in
 `test_pair_power.py`.
 
 `_Clock` replaces the `time` module inside `coordinator` and `sensor`, so every
@@ -115,8 +115,8 @@ HIDDEN_CIRCUIT = {
     "max_power": 0,
 }
 
-READINGS = {"101": 2200.0, "102": 68.0, "103": 100.0, "104": 7.0}
-PANEL_TOTAL_W = 2268.0
+READINGS = {"101": 1200.0, "102": 50.0, "103": 100.0, "104": 7.0}
+PANEL_TOTAL_W = 1250.0
 
 
 def circuits_with_main():
@@ -170,7 +170,7 @@ def test_power_readings_record_their_arrival_time(pkg, clock):
 def test_fresh_reading_returns_the_value(pkg, clock):
     coordinator = fresh_panel(pkg, clock)
 
-    assert coordinator._own_power(101) == pytest.approx(2200.0)
+    assert coordinator._own_power(101) == pytest.approx(1200.0)
     assert coordinator.get_live_power(101) == pytest.approx(PANEL_TOTAL_W)
 
 
@@ -180,7 +180,7 @@ def test_reading_goes_unknown_after_the_threshold(pkg, clock):
 
     # Exactly at the threshold it is still current; "older than" is what fails.
     clock.advance(threshold)
-    assert coordinator._own_power(101) == pytest.approx(2200.0)
+    assert coordinator._own_power(101) == pytest.approx(1200.0)
 
     clock.advance(1)
     assert coordinator._own_power(101) is None
@@ -244,7 +244,7 @@ def test_a_dead_main_pair_leg_makes_the_panel_stale(pkg, clock):
 def test_a_main_pair_leg_that_never_reported_is_not_stale(pkg, clock):
     """No CT on the leg means it contributes 0 W, not that the panel is dead."""
     coordinator = fresh_panel(
-        pkg, clock, readings={"101": 2200.0, "103": 100.0, "104": 7.0}
+        pkg, clock, readings={"101": 1200.0, "103": 100.0, "104": 7.0}
     )
 
     assert coordinator.panel_is_fresh(GUID) is True
@@ -320,9 +320,9 @@ def test_total_energy_stops_accruing_while_stale(pkg, clock):
     accrued = entity._total_energy
     assert accrued == pytest.approx(PANEL_TOTAL_W * 60 / 3600 / 1000)
 
-    # The panel's stream goes quiet for 17 minutes. The other panel's traffic
-    # keeps calling this handler; none of it may add energy here.
-    clock.advance(17 * 60)
+    # The stream goes quiet for well past the stale threshold. Anything that
+    # still calls this handler must not add energy here.
+    clock.advance(5 * 60)
     entity._handle_coordinator_update()
 
     assert entity._total_energy == pytest.approx(accrued)
@@ -342,7 +342,7 @@ def test_total_energy_does_not_back_fill_the_gap_on_recovery(pkg, clock):
     accrued = entity._total_energy
 
     # Stall and recover.
-    clock.advance(17 * 60)
+    clock.advance(5 * 60)
     entity._handle_coordinator_update()
     coordinator._handle_power_readings(READINGS)
     entity._handle_coordinator_update()  # recovery: new baseline, no energy

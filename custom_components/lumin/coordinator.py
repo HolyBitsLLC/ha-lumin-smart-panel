@@ -27,10 +27,11 @@ _LOGGER = logging.getLogger(__name__)
 # The panel streams power every 1-2 seconds, so a reading that has not been
 # refreshed for a full minute is not "the current draw" any more. It must read
 # as unknown rather than as its last value: a stalled stream was observed for
-# 17+ minutes on a real panel, during which the integration published a frozen
-# 2268 W as available and integrated it into permanent energy statistics. 60 s
-# is long enough to ride out a lost/retransmitted frame or a reconnect backoff
-# hop, and short enough that a dead stream stops counting within a minute.
+# far longer than that on a real panel, during which the integration published a
+# frozen reading as available and integrated it into permanent energy
+# statistics. 60 s is long enough to ride out a lost/retransmitted frame or a
+# reconnect backoff hop, and short enough that a dead stream stops counting
+# within a minute.
 POWER_READING_STALE_SECONDS = 60
 
 

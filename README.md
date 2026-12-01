@@ -52,19 +52,20 @@ you want it.
 4. The integration accumulates kWh from live WebSocket power readings using trapezoidal integration
 5. Totals persist across HA restarts via `RestoreEntity`
 
-## Site topology note — nested panels
+## Nested panels — which total to use
 
-If one Lumin panel is fed **through** another panel (a sub-panel whose feeder is
-metered by the upstream panel's main CT), then:
+If you have more than one Lumin panel and one is fed **through** another (a
+sub-panel whose feeder is metered by the upstream panel's main CT), then the
+two totals overlap:
 
-- **only the upstream panel's `Total Energy` represents whole-home load.**
+- **only the upstream panel's `Total Energy` represents the whole supply.**
   The downstream panel's total is a *subset* of the upstream total;
 - adding both to **Grid Consumption**, or summing them, double-counts every kWh
   the downstream panel records.
 
-This is a fact about the site wiring, not something the integration can detect:
-nesting is not reported in either panel's data and the two panels share no
-topology metadata. Configure it yourself — pick the upstream panel's
+This follows from the wiring, not from the integration: nesting is not reported
+in either panel's data and the panels share no topology metadata, so the
+integration cannot detect it. Configure it yourself — pick the upstream panel's
 `Total Energy` for Grid Consumption, and use per-circuit energy sensors (from
 either panel) for Individual Devices.
 
@@ -85,8 +86,8 @@ reboots — the integration does **not** keep showing the last number:
 
 This is deliberate. A quiet stream is unknown load, and a frozen reading that
 keeps accumulating kWh corrupts the statistics permanently. A total that stays
-`unavailable` means that panel's WebSocket is not delivering — check the
-panel's connectivity; the other panel's data is unaffected.
+`unavailable` means that panel's WebSocket is not delivering — check that
+panel's connectivity; other panels are unaffected.
 
 ## Setup
 
