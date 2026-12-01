@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.3](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.2...v0.1.3) (2026-12-01)
+
+
+### Bug Fixes
+
+* **release:** make release.py Python 3.8-safe and stop masking failed steps ([#19](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/19), [3467265](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/34672651af2b8adf9125030946cbdfcede0b0a65))
+* **release:** release via a version PR, no protection bypass ([#18](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/18), [c4a2071](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/c4a2071e0cace6f8107feb5197cf8b332d08a950))
+
 ## [0.1.2](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.1...v0.1.2) (2026-11-18)
 
 
