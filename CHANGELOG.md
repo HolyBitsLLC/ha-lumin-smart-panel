@@ -1,5 +1,13 @@
 # Changelog
 
+## [0.1.4](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.3...v0.1.4) (2026-12-02)
+
+
+### Bug Fixes
+
+* **test:** replace the captured panel fixture with synthetic data ([#23](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/23), [e6be45a](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/e6be45aac523bf6fd04a4d8d046db56bc943a0b2))
+* **energy:** stop integrating a stalled WebSocket and bound the interval ([#21](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/21), [41dd7ee](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/41dd7eec2f69918ae838ba339e74ff7bb665f14d))
+
 ## [0.1.3](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.2...v0.1.3) (2026-12-01)
 
 
