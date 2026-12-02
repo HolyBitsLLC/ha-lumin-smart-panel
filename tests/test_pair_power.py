@@ -1,17 +1,17 @@
-"""Pair-aware power aggregation: edge cases the real panel does not exhibit.
+"""Pair-aware power aggregation: edge cases a single payload does not exhibit.
 
 FIXTURE PROVENANCE — READ THIS BEFORE CHANGING A NUMBER
 ======================================================
 The circuit metadata in this file is **hand-built and synthetic**. It was NOT
 captured from a panel. Circuit ids, names, `num`, `hidden` flags, `multiplier`
 values and which ids are paired are all invented, so these tests describe the
-*formulas* for arrangements a single captured payload cannot demonstrate:
+*formulas* for arrangements a single payload cannot demonstrate:
 mutual pair edges, `pair: {}`, `pair.id == self`, a panel with no main circuit,
 and an empty or failed poll.
 
-Golden parity against a REAL captured panel lives in
-`test_pair_power_real_panel.py`; that module owns the installation-specific
-numbers. Nothing here depends on any installation.
+Golden parity against the shared frozen payload lives in
+`test_pair_power_golden.py`; that module owns the snapshot-specific numbers.
+Nothing here depends on any installation.
 
 The reading *shape* mirrors the panel's WebSocket stream
 (`{"<circuit_id>": {"voltage": V, "current": A, "power": W, "power_factor": PF}}`,

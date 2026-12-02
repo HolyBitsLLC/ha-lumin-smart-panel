@@ -1,25 +1,26 @@
-"""Golden parity against a real captured Lumin panel payload.
+"""Golden parity against a frozen synthetic Lumin panel payload.
 
 These tests are the ones that would have caught the double-counting bug. They
-drive the coordinator with the real `/v2/lsps/3348/circuits` metadata and the
-real WebSocket readings snapshot from `tests/fixtures/lumin_panel_3348.py`, and
-assert the figures Lumin's own formulas produce from that snapshot:
+drive the coordinator with the circuit metadata and the WebSocket readings
+snapshot from `tests/fixtures/lumin_panel_example.py`, and assert the figures
+Lumin's own formulas produce from that snapshot:
 
-    grid (main + its pair)        1063.44 W
-    everything else               969.51 W
-    pre-fix total (14 objects)    943.77 W
-    naive pair fix, no dedup     1157.61 W
+    grid (main + its pair)        1056.64 W
+    everything else                828.58 W
+    pre-fix total (14 objects)    1123.80 W
+    naive pair fix, no dedup      1326.37 W
 
-Read the fixture's module docstring for provenance. The payloads come from the
-panel's UNAUTHENTICATED :8085 port; the authenticated :443 path the integration
-actually polls answers 401 without an access token, and the cloud path was not
-captured. The formulas and schema are therefore what is being pinned here.
+Read the fixture's module docstring before changing a number. The payload is
+**synthetic**: it mirrors the schema and the structural edge cases of a real
+panel response so the formulas are exercised, but it is not a capture and it
+describes no installation. The formulas and schema are what is being pinned
+here.
 
-The four numbers are golden values for ONE FROZEN SNAPSHOT of ONE REAL PANEL.
-They are not universal constants and they say nothing about any other
-installation: they exist so a refactor cannot silently drift back to summing a
-main meter together with its downstream circuits. `test_pair_power.py` keeps the
-installation-independent formula and edge-case coverage.
+The four numbers are golden values for one frozen synthetic snapshot. They are
+not universal constants: they exist so a refactor cannot silently drift back to
+summing a main meter together with its downstream circuits.
+`test_pair_power.py` keeps the installation-independent formula and edge-case
+coverage.
 """
 
 import asyncio
@@ -29,11 +30,11 @@ import time
 import types
 
 import pytest
-from fixtures import lumin_panel_3348 as panel
+from fixtures import lumin_panel_example as panel
 from fixtures.ha_stub import load
 
 GUID = "TEST-GUID"
-PACKAGE = "lumin_real_panel"
+PACKAGE = "lumin_example_panel"
 
 TOLERANCE = 0.01
 
@@ -71,8 +72,8 @@ def coordinator(pkg):
     }
     coord.client = types.SimpleNamespace(panels={GUID: _Panel(GUID)})
     coord._live_power = panel.live_power()
-    # Timestamp the captured snapshot "now": these tests pin the aggregation
-    # math, and a reading without an arrival time is treated as stale.
+    # Timestamp the snapshot "now": these tests pin the aggregation math, and a
+    # reading without an arrival time is treated as stale.
     coord._live_power_at = {
         circuit_id: time.monotonic() for circuit_id in coord._live_power
     }
@@ -154,7 +155,7 @@ def test_golden_naive_total_is_the_double_count_this_fix_avoids(coordinator):
         panel.GOLDEN["naive_total"], abs=TOLERANCE
     )
     # The regression this guards: summing every circuit plus its pair counts
-    # the main meter's leg twice and overstates the panel by ~94 W.
+    # the main meter's leg twice and overstates the panel by ~270 W.
     assert coordinator.get_panel_power(GUID) != pytest.approx(
         panel.GOLDEN["naive_total"], abs=TOLERANCE
     )
@@ -170,7 +171,7 @@ def test_main_tile_shows_everything_else(coordinator):
 
 
 # --------------------------------------------------------------------------
-# The paired legs on the real payload
+# The paired legs on the example payload
 # --------------------------------------------------------------------------
 
 
@@ -231,11 +232,11 @@ def test_multiplier_is_not_applied_to_a_circuit_reading(coordinator):
 
 
 # --------------------------------------------------------------------------
-# Entities on the real payload
+# Entities on the example payload
 # --------------------------------------------------------------------------
 
 
-def test_no_entities_are_created_for_the_real_pair_legs(pkg, coordinator):
+def test_no_entities_are_created_for_the_example_pair_legs(pkg, coordinator):
     sensor = submodule("sensor")
     created = []
     entry = types.SimpleNamespace(runtime_data=coordinator)
@@ -247,6 +248,6 @@ def test_no_entities_are_created_for_the_real_pair_legs(pkg, coordinator):
         assert f"lumin_{GUID}_{leg_id}_power" not in unique_ids
         assert f"lumin_{GUID}_{leg_id}_energy" not in unique_ids
 
-    # Every real circuit object still gets its sensors.
+    # Every circuit object still gets its sensors.
     for circuit_id in panel.CIRCUIT_IDS:
         assert f"lumin_{GUID}_{circuit_id}_power" in unique_ids
