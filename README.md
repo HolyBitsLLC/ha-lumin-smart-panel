@@ -60,7 +60,7 @@ Actual IDs may pick up a `_2` suffix if you have duplicate names.
 | `binary_sensor` | `binary_sensor.downstairs_smart_power_mode_active` | On while the mode is active |
 | `number` | `number.downstairs_smart_power_mode_power_limit` | Smart Power Mode power limit in watts |
 | `select` | `select.downstairs_kitchen_off_grid_category` | Move a circuit between `essential`, `optional` and `undesired` |
-| `number` | `number.downstairs_kitchen_off_grid_shed_soc` | Battery SOC percentage at which that circuit is shed (0–100) |
+| `number` | `number.downstairs_kitchen_off_grid_shed_soc` | Battery SOC percentage at which that circuit is shed (0–100; defaults to 50% when unset) |
 | `switch` | `switch.downstairs_kitchen_off_grid_protected` | Legacy Off-Grid Mode: protect a circuit from being shed |
 | `sensor` | `sensor.downstairs_enphase_battery_state_of_charge` | Battery SOC reported by Lumin's storage integration (%) |
 
@@ -70,7 +70,11 @@ The mode status sensor's attributes include `enabled`, `active`,
 `undesired_circuits`, `protected_circuits`, `shed_circuits`, `soc_thresholds`,
 `circuits`, `batteries` and `raw_mode`. Sensor/select/number/switch updates
 verify the API response before updating cached state and raise a UI error on
-failure rather than pretending the change succeeded.
+failure rather than pretending the change succeeded. A shed-SOC number entity is
+created for every controllable, non-main, non-hidden circuit of each Smart
+Power Mode even before any battery or threshold map is present; it reports
+Lumin's 50% default and the first write creates the circuit's entry in
+`sem_shed_thresholds`.
 
 > **Caution:** these controls change real outage behavior. Enabling a mode or
 > moving a circuit into `undesired` makes Lumin shed that relay on the next
