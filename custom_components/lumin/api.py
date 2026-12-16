@@ -7,12 +7,24 @@ Local API (panel port 443, self-signed TLS):
   GET  /v2/lsps/{id}/circuits/{cid}          → single circuit (JSON)
   PUT  /v2/lsps/{id}/circuits/{cid}/switch?v=true|false → toggle relay (JSON)
   PUT  /v2/lsps/{id}/circuits/{cid}          → update circuit (JSON)
+  GET  /v2/lsps/{id}/modes                   → off-grid / smart power modes (JSON)
+  PUT  /v2/lsps/{id}/modes/{mode_id}         → update mode (JSON)
+  PUT  /v2/lsps/{id}/modes/{mode_id}/toggle?v=on|off → enable/disable mode
+  GET  /v2/lsps/{id}/batteries               → battery/storage status (JSON)
   All other paths return setup-wizard HTML.
 
 Cloud API (api.luminsmart.com):
   Same /v2/lsps/* endpoints plus:
   GET  /v2/lsps/{id}/status                  → full panel status (JSON)
   GET  /v2/locations                          → account locations (JSON)
+
+Lumin's newer v3 System API (https://api.luminsmart.io/v3) also documents
+`/systems/{system_id}/off-grid-manager`, but it addresses circuits and systems
+by v3 device/system ids this v2 integration does not have, while Lumin's own
+portal (app.luminsmart.com) configures off-grid settings through the v2 modes
+and batteries endpoints above using the same lsp_id and Auth0 token the
+integration already stores. The v2 path therefore works local-first and with
+existing credentials.
 """
 
 from __future__ import annotations
@@ -25,6 +37,7 @@ import ssl
 import time
 from collections.abc import Callable, Coroutine, Sequence
 from typing import Any
+from urllib.parse import quote
 
 import aiohttp
 
@@ -84,6 +97,25 @@ def jwt_expiry(token: str) -> float | None:
     if isinstance(exp, (int, float)):
         return float(exp)
     return None
+
+
+def _extract_mode(payload: Any) -> dict[str, Any] | None:
+    """Pull a mode object out of an API response, whichever shape it uses."""
+    if isinstance(payload, dict):
+        mode = payload.get("mode")
+        if isinstance(mode, dict):
+            return mode
+        if "id" in payload and ("power_on" in payload or "name" in payload):
+            return payload
+    return None
+
+
+def _extract_dict_list(payload: Any, key: str) -> list[dict[str, Any]]:
+    """Return a list of dicts under ``key`` (or a bare list response)."""
+    items = payload.get(key) if isinstance(payload, dict) else payload
+    if not isinstance(items, list):
+        return []
+    return [item for item in items if isinstance(item, dict)]
 
 
 def client_id_candidates(
@@ -469,14 +501,68 @@ class LuminLocalClient:
 
     async def lock_circuit(self, circuit_id: int, locked: bool) -> dict[str, Any]:
         """Lock or unlock a circuit."""
+        return await self.update_circuit(circuit_id, {"locked": locked})
+
+    async def update_circuit(
+        self, circuit_id: int, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Update selected fields on a circuit (e.g. locked, protected)."""
         lsp_id = self._panel.lsp_id
         if not lsp_id:
             raise LuminConnectionError("Panel lsp_id not known")
         return await self._request(
             "PUT",
             f"/v2/lsps/{lsp_id}/circuits/{circuit_id}",
-            json_data={"locked": locked},
+            json_data=fields,
         )
+
+    async def get_modes(self) -> list[dict[str, Any]]:
+        """Get Off-Grid Manager / Smart Power Mode mode objects."""
+        lsp_id = self._panel.lsp_id
+        if not lsp_id:
+            raise LuminConnectionError("Panel lsp_id not known")
+        data = await self._request("GET", f"/v2/lsps/{lsp_id}/modes")
+        return _extract_dict_list(data, "modes")
+
+    async def update_mode(
+        self, mode_id: Any, mode: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Replace a mode with its full updated object (preserves unknown fields)."""
+        lsp_id = self._panel.lsp_id
+        if not lsp_id:
+            raise LuminConnectionError("Panel lsp_id not known")
+        data = await self._request(
+            "PUT",
+            f"/v2/lsps/{lsp_id}/modes/{quote(str(mode_id), safe='')}",
+            json_data=mode,
+        )
+        updated = _extract_mode(data)
+        if updated is None:
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return updated
+
+    async def toggle_mode(self, mode_id: Any, turn_on: bool) -> dict[str, Any]:
+        """Enable or disable a mode."""
+        lsp_id = self._panel.lsp_id
+        if not lsp_id:
+            raise LuminConnectionError("Panel lsp_id not known")
+        value = "on" if turn_on else "off"
+        data = await self._request(
+            "PUT",
+            f"/v2/lsps/{lsp_id}/modes/{quote(str(mode_id), safe='')}/toggle?v={value}",
+        )
+        updated = _extract_mode(data)
+        if updated is None:
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return updated
+
+    async def get_batteries(self) -> list[dict[str, Any]]:
+        """Get battery/storage status records for this panel."""
+        lsp_id = self._panel.lsp_id
+        if not lsp_id:
+            raise LuminConnectionError("Panel lsp_id not known")
+        data = await self._request("GET", f"/v2/lsps/{lsp_id}/batteries")
+        return _extract_dict_list(data, "storages")
 
     async def test_connection(self) -> bool:
         """Test if we can connect to the panel locally."""
@@ -562,11 +648,55 @@ class LuminCloudClient:
         self, lsp_id: int, circuit_id: int, locked: bool
     ) -> dict[str, Any]:
         """Lock/unlock a circuit."""
+        return await self.update_circuit(lsp_id, circuit_id, {"locked": locked})
+
+    async def update_circuit(
+        self, lsp_id: int, circuit_id: int, fields: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Update selected fields on a circuit (e.g. locked, protected)."""
         return await self._request(
             "PUT",
             f"/v2/lsps/{lsp_id}/circuits/{circuit_id}",
-            json_data={"locked": locked},
+            json_data=fields,
         )
+
+    async def get_modes(self, lsp_id: int) -> list[dict[str, Any]]:
+        """Get Off-Grid Manager / Smart Power Mode mode objects."""
+        data = await self._request("GET", f"/v2/lsps/{lsp_id}/modes")
+        return _extract_dict_list(data, "modes")
+
+    async def update_mode(
+        self, lsp_id: int, mode_id: Any, mode: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Replace a mode with its full updated object."""
+        data = await self._request(
+            "PUT",
+            f"/v2/lsps/{lsp_id}/modes/{quote(str(mode_id), safe='')}",
+            json_data=mode,
+        )
+        updated = _extract_mode(data)
+        if updated is None:
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return updated
+
+    async def toggle_mode(
+        self, lsp_id: int, mode_id: Any, turn_on: bool
+    ) -> dict[str, Any]:
+        """Enable or disable a mode."""
+        value = "on" if turn_on else "off"
+        data = await self._request(
+            "PUT",
+            f"/v2/lsps/{lsp_id}/modes/{quote(str(mode_id), safe='')}/toggle?v={value}",
+        )
+        updated = _extract_mode(data)
+        if updated is None:
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return updated
+
+    async def get_batteries(self, lsp_id: int) -> list[dict[str, Any]]:
+        """Get battery/storage status records for this panel."""
+        data = await self._request("GET", f"/v2/lsps/{lsp_id}/batteries")
+        return _extract_dict_list(data, "storages")
 
     async def get_locations(self) -> list[dict[str, Any]]:
         """Get account locations (each location groups panels)."""
@@ -761,6 +891,183 @@ class LuminApiClient:
             except (LuminConnectionError, LuminAuthError) as err:
                 _LOGGER.debug("Cloud status failed for %s: %s", panel.guid, err)
         return {}
+
+    async def get_modes(self, panel: LuminPanel) -> list[dict[str, Any]]:
+        """Get mode objects (Off-Grid Manager / Smart Power Mode), local-first."""
+        await self.async_ensure_token()
+
+        local = self._local_clients.get(panel.guid)
+        if local:
+            try:
+                modes = await self._call_with_reauth(local.get_modes)
+                panel.available = True
+                return modes
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.debug("Local modes failed for %s: %s", panel.guid, err)
+
+        if self._use_cloud_fallback and panel.lsp_id:
+            try:
+                return await self._call_with_reauth(
+                    lambda: self._cloud_client.get_modes(panel.lsp_id)
+                )
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.debug("Cloud modes failed for %s: %s", panel.guid, err)
+
+        raise LuminConnectionError(f"Could not fetch modes for panel {panel.guid}")
+
+    async def get_batteries(self, panel: LuminPanel) -> list[dict[str, Any]]:
+        """Get battery/storage status records, local-first with cloud fallback."""
+        await self.async_ensure_token()
+
+        local = self._local_clients.get(panel.guid)
+        if local:
+            try:
+                batteries = await self._call_with_reauth(local.get_batteries)
+                panel.available = True
+                return batteries
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.debug(
+                    "Local batteries failed for %s: %s", panel.guid, err
+                )
+
+        if self._use_cloud_fallback and panel.lsp_id:
+            try:
+                return await self._call_with_reauth(
+                    lambda: self._cloud_client.get_batteries(panel.lsp_id)
+                )
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.debug(
+                    "Cloud batteries failed for %s: %s", panel.guid, err
+                )
+
+        raise LuminConnectionError(
+            f"Could not fetch batteries for panel {panel.guid}"
+        )
+
+    async def _async_write(
+        self,
+        panel: LuminPanel,
+        local_call: Callable[[], Coroutine],
+        cloud_call: Callable[[], Coroutine],
+        description: str,
+    ) -> Any:
+        """Run a mutation local-first, then cloud; raise when every path fails."""
+        await self.async_ensure_token()
+
+        local = self._local_clients.get(panel.guid)
+        if local:
+            try:
+                result = await self._call_with_reauth(local_call)
+                panel.available = True
+                return result
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.debug(
+                    "Local %s failed for %s: %s", description, panel.guid, err
+                )
+
+        if self._use_cloud_fallback and panel.lsp_id:
+            try:
+                return await self._call_with_reauth(cloud_call)
+            except LuminReauthRequired:
+                raise
+            except (LuminConnectionError, LuminAuthError) as err:
+                _LOGGER.error(
+                    "Cloud %s failed for %s: %s", description, panel.guid, err
+                )
+                raise LuminConnectionError(
+                    f"{description} failed for panel {panel.guid}: {err}"
+                ) from err
+
+        raise LuminConnectionError(
+            f"{description} failed for panel {panel.guid}"
+        )
+
+    async def update_mode(
+        self, panel: LuminPanel, mode_id: Any, mode: dict[str, Any]
+    ) -> dict[str, Any]:
+        """Update a mode (Off-Grid Manager / Smart Power Mode) local-first."""
+        local = self._local_clients.get(panel.guid)
+
+        async def _local() -> dict[str, Any]:
+            if local is None:
+                raise LuminConnectionError("No local client")
+            return await local.update_mode(mode_id, mode)
+
+        async def _cloud() -> dict[str, Any]:
+            if not panel.lsp_id:
+                raise LuminConnectionError("Panel lsp_id not known")
+            return await self._cloud_client.update_mode(
+                panel.lsp_id, mode_id, mode
+            )
+
+        result = await self._async_write(
+            panel, _local, _cloud, "mode update"
+        )
+        if not isinstance(result, dict):
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return result
+
+    async def toggle_mode(
+        self, panel: LuminPanel, mode_id: Any, turn_on: bool
+    ) -> dict[str, Any]:
+        """Enable/disable a mode local-first with cloud fallback."""
+        local = self._local_clients.get(panel.guid)
+
+        async def _local() -> dict[str, Any]:
+            if local is None:
+                raise LuminConnectionError("No local client")
+            return await local.toggle_mode(mode_id, turn_on)
+
+        async def _cloud() -> dict[str, Any]:
+            if not panel.lsp_id:
+                raise LuminConnectionError("Panel lsp_id not known")
+            return await self._cloud_client.toggle_mode(
+                panel.lsp_id, mode_id, turn_on
+            )
+
+        result = await self._async_write(
+            panel, _local, _cloud, "mode toggle"
+        )
+        if not isinstance(result, dict):
+            raise LuminConnectionError("Lumin API returned no mode in response")
+        return result
+
+    async def set_circuit_protected(
+        self, panel: LuminPanel, circuit_id: int, protected: bool
+    ) -> dict[str, Any]:
+        """Set a circuit's Off-Grid Mode ``protected`` flag local-first."""
+        local = self._local_clients.get(panel.guid)
+
+        async def _local() -> dict[str, Any]:
+            if local is None:
+                raise LuminConnectionError("No local client")
+            return await local.update_circuit(
+                circuit_id, {"protected": protected}
+            )
+
+        async def _cloud() -> dict[str, Any]:
+            if not panel.lsp_id:
+                raise LuminConnectionError("Panel lsp_id not known")
+            return await self._cloud_client.update_circuit(
+                panel.lsp_id, circuit_id, {"protected": protected}
+            )
+
+        result = await self._async_write(
+            panel, _local, _cloud, "circuit protection update"
+        )
+        if not isinstance(result, dict):
+            raise LuminConnectionError("Lumin API returned no circuit")
+        return result
 
     async def discover_panels_cloud(self) -> list[dict[str, Any]]:
         """Discover panels from the cloud account."""

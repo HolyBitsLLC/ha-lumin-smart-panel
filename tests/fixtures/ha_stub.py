@@ -59,13 +59,44 @@ def load(root, pkgname):
     )
 
     mod("homeassistant.components")
+    class EntityBase:
+        @property
+        def unique_id(self):
+            return getattr(self, "_attr_unique_id", None)
+
+        @property
+        def name(self):
+            return getattr(self, "_attr_name", None)
+
     mod(
         "homeassistant.components.sensor",
-        SensorDeviceClass=types.SimpleNamespace(POWER="power", ENERGY="energy"),
+        SensorDeviceClass=types.SimpleNamespace(
+            POWER="power", ENERGY="energy", BATTERY="battery"
+        ),
         SensorStateClass=types.SimpleNamespace(
             MEASUREMENT="measurement", TOTAL_INCREASING="total_increasing"
         ),
-        SensorEntity=type("SensorEntity", (object,), {}),
+        SensorEntity=type("SensorEntity", (EntityBase,), {}),
+    )
+    mod(
+        "homeassistant.components.select",
+        SelectEntity=type("SelectEntity", (EntityBase,), {}),
+    )
+    mod(
+        "homeassistant.components.number",
+        NumberEntity=type("NumberEntity", (EntityBase,), {}),
+    )
+    mod(
+        "homeassistant.components.switch",
+        SwitchDeviceClass=types.SimpleNamespace(SWITCH="switch"),
+        SwitchEntity=type("SwitchEntity", (EntityBase,), {}),
+    )
+    mod(
+        "homeassistant.components.binary_sensor",
+        BinarySensorDeviceClass=types.SimpleNamespace(
+            POWER="power", CONNECTIVITY="connectivity"
+        ),
+        BinarySensorEntity=type("BinarySensorEntity", (EntityBase,), {}),
     )
 
     mod("homeassistant.helpers")
@@ -88,10 +119,19 @@ def load(root, pkgname):
         def async_update_listeners(self):
             pass
 
+        def async_add_listener(self, update_callback, context=None):
+            self._listeners.append(update_callback)
+            return lambda: None
+
         def async_set_updated_data(self, data):
             self.data = data
+            for listener in list(self._listeners):
+                listener()
 
         async def async_config_entry_first_refresh(self):
+            self.data = await self._async_update_data()
+
+        async def async_request_refresh(self):
             self.data = await self._async_update_data()
 
     class CoordinatorEntity:

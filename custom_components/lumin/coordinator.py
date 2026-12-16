@@ -320,16 +320,20 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         return self.get_live_power(circuit_id)
 
     async def _async_update_data(self) -> dict[str, Any]:
-        """Fetch circuit data from all panels."""
+        """Fetch circuit, off-grid mode and battery data from all panels."""
         data: dict[str, Any] = {"panels": {}}
         # Pairing is rebuilt from every card of circuits this poll returned. It
         # is accumulated across panels and only replaced when at least one panel
         # answered, so a single failed or empty poll never silently un-pairs.
         pair_circuits: list[dict[str, Any]] = []
+        previous_panels = (self.data or {}).get("panels", {})
 
         for guid, panel in self.client.panels.items():
+            previous = previous_panels.get(guid, {})
             panel_data: dict[str, Any] = {
                 "circuits": [],
+                "modes": list(previous.get("modes", [])),
+                "batteries": list(previous.get("batteries", [])),
                 "available": False,
                 "online": panel.online,
             }
@@ -356,6 +360,37 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
                     panel_data["circuits"] = panel.circuits
                     pair_circuits.extend(panel.circuits)
 
+            # Off-grid settings and battery status are supplementary: a missing
+            # or unsupported endpoint must never take down the panel's power
+            # and energy entities. Keep the last good values on a failed poll.
+            get_modes = getattr(self.client, "get_modes", None)
+            if get_modes is not None:
+                try:
+                    panel_data["modes"] = await get_modes(panel)
+                except LuminReauthRequired as err:
+                    raise ConfigEntryAuthFailed(
+                        "The Lumin refresh token is no longer valid; "
+                        "fresh token data is required"
+                    ) from err
+                except Exception as err:  # noqa: BLE001 - supplementary endpoint
+                    _LOGGER.debug(
+                        "Mode fetch failed for panel %s: %s", guid, err
+                    )
+
+            get_batteries = getattr(self.client, "get_batteries", None)
+            if get_batteries is not None:
+                try:
+                    panel_data["batteries"] = await get_batteries(panel)
+                except LuminReauthRequired as err:
+                    raise ConfigEntryAuthFailed(
+                        "The Lumin refresh token is no longer valid; "
+                        "fresh token data is required"
+                    ) from err
+                except Exception as err:  # noqa: BLE001 - supplementary endpoint
+                    _LOGGER.debug(
+                        "Battery fetch failed for panel %s: %s", guid, err
+                    )
+
             data["panels"][guid] = panel_data
 
         if not any(p.get("available") or p.get("circuits") for p in data["panels"].values()):
@@ -381,6 +416,47 @@ class LuminDataCoordinator(DataUpdateCoordinator[dict[str, Any]]):
         if not self.data:
             return []
         return self.data.get("panels", {}).get(guid, {}).get("circuits", [])
+
+    def get_modes(self, guid: str) -> list[dict[str, Any]]:
+        """Get cached Off-Grid Manager / Smart Power Mode modes for a panel."""
+        if not self.data:
+            return []
+        return self.data.get("panels", {}).get(guid, {}).get("modes", [])
+
+    def get_mode(self, guid: str, mode_id: Any) -> dict[str, Any] | None:
+        """Get one cached mode by id."""
+        for mode in self.get_modes(guid):
+            if str(mode.get("id")) == str(mode_id):
+                return mode
+        return None
+
+    def get_batteries(self, guid: str) -> list[dict[str, Any]]:
+        """Get cached battery/storage records for a panel."""
+        if not self.data:
+            return []
+        return self.data.get("panels", {}).get(guid, {}).get("batteries", [])
+
+    def get_battery(self, guid: str, uuid: Any) -> dict[str, Any] | None:
+        """Get one cached battery/storage record by uuid."""
+        for battery in self.get_batteries(guid):
+            if str(battery.get("uuid", "")) == str(uuid):
+                return battery
+        return None
+
+    def update_cached_mode(self, guid: str, mode: dict[str, Any]) -> None:
+        """Apply an updated mode to the coordinator cache immediately."""
+        if not self.data:
+            return
+        panel_data = self.data.setdefault("panels", {}).setdefault(guid, {})
+        modes = list(panel_data.get("modes", []))
+        for index, existing in enumerate(modes):
+            if str(existing.get("id")) == str(mode.get("id")):
+                modes[index] = mode
+                break
+        else:
+            modes.append(mode)
+        panel_data["modes"] = modes
+        self.async_set_updated_data(self.data)
 
     def is_panel_available(self, guid: str) -> bool:
         """Check if a panel is available (local or cloud reached)."""
