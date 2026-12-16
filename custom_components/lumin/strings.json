@@ -51,7 +51,7 @@
     },
     "error": {
       "invalid_auth": "Invalid access token. Please check your token and try again.",
-      "invalid_token_format": "Could not read that as token data. Paste the entire Local Storage Value field (it starts with '{'), the inner body object, or a bare access token (a JWT starting with 'ey').",
+      "invalid_token_format": "Could not read that as token data. Paste the entire Local Storage Value field (it starts with an opening curly brace), the inner body object, or a bare access token (a JWT starting with 'ey').",
       "refresh_token_only": "That looks like a refresh token, not the token bundle. Paste the entire Value field from Local Storage (Ctrl+A, Ctrl+C) so both the access token and the refresh token are captured.",
       "no_panels": "No panels found on this Lumin account.",
       "cannot_connect": "Cannot connect to the panel at the specified IP address.",
