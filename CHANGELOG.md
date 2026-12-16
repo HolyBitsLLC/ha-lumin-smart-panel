@@ -1,5 +1,16 @@
 # Changelog
 
+## [0.1.6](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.5...v0.1.6) (2026-12-16)
+
+
+### Features
+
+* **panel:** auto-register Lumin dashboard with controls and 24h power history ([#28](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/28), [db554c7](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/db554c71611c484a5394f25fdab13123a301e0aa))
+
+### Bug Fixes
+
+* **translations:** remove invalid brace placeholder from token error text ([#29](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/29), [b0810a8](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/b0810a8dd9d1dd50a06b82e908ad10619cbae0c5))
+
 ## [0.1.5](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.4...v0.1.5) (2026-12-16)
 
 
