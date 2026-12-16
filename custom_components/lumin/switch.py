@@ -22,6 +22,7 @@ from .off_grid import (
     is_legacy_off_grid_mode,
     is_smart_power_mode,
     mode_name,
+    panel_attributes,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -101,21 +102,32 @@ class LuminCircuitSwitch(CoordinatorEntity[LuminDataCoordinator], SwitchEntity):
         if circuit:
             self._attr_is_on = circuit.get("power_on", False)
             self._attr_name = circuit.get("name", f"Circuit {self._circuit_num}")
-            self._attr_extra_state_attributes = {
-                "circuit_id": self._circuit_id,
-                "circuit_num": circuit.get("num"),
-                "locked": circuit.get("locked", False),
-                "protected": circuit.get("protected", False),
-                "active": circuit.get("active", False),
-                "manual_on": circuit.get("manual_on", False),
-                "max_power_w": circuit.get("max_power", 0),
-                "spm_control_pref": circuit.get("spm_control_pref", ""),
-                "spm_monitor": circuit.get("spm_monitor", False),
-                "sem_shed_threshold": circuit.get("sem_shed_threshold"),
-                "phase": circuit.get("phase"),
-                "lsp_id": circuit.get("lsp_id"),
-            }
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        circuit = (
+            self.coordinator.get_circuit(self._panel.guid, self._circuit_id) or {}
+        )
+        return {
+            **panel_attributes(self._panel),
+            "lumin_kind": "circuit_switch",
+            "circuit_id": self._circuit_id,
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
+            "locked": circuit.get("locked", False),
+            "protected": circuit.get("protected", False),
+            "active": circuit.get("active", False),
+            "manual_on": circuit.get("manual_on", False),
+            "max_power_w": circuit.get("max_power", 0),
+            "spm_control_pref": circuit.get("spm_control_pref", ""),
+            "spm_monitor": circuit.get("spm_monitor", False),
+            "sem_shed_threshold": circuit.get("sem_shed_threshold"),
+            "phase": circuit.get("phase"),
+            "lsp_id": circuit.get("lsp_id") or self._panel.lsp_id,
+        }
 
     @property
     def available(self) -> bool:
@@ -199,11 +211,15 @@ class LuminModeSwitch(CoordinatorEntity[LuminDataCoordinator], SwitchEntity):
         mode = self._mode()
         if mode is None:
             return {}
-        return build_mode_summary(
-            mode,
-            self.coordinator.get_circuits(self._panel.guid),
-            self.coordinator.get_batteries(self._panel.guid),
-        )
+        return {
+            "lumin_kind": "mode_switch",
+            **build_mode_summary(
+                mode,
+                self.coordinator.get_circuits(self._panel.guid),
+                self.coordinator.get_batteries(self._panel.guid),
+            ),
+            **panel_attributes(self._panel, mode),
+        }
 
     async def async_turn_on(self, **kwargs: Any) -> None:
         await self._async_toggle(True)
@@ -298,8 +314,13 @@ class LuminCircuitProtectedSwitch(
         if circuit is None:
             return {}
         return {
+            "lumin_kind": "circuit_off_grid_protected",
+            **panel_attributes(self._panel),
             "circuit_id": self._circuit_id,
-            "circuit_num": circuit.get("num"),
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
             "protected": bool(circuit.get("protected", False)),
             "locked": circuit.get("locked", False),
             "spm_control_pref": circuit.get("spm_control_pref", ""),

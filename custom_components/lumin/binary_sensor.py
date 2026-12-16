@@ -17,7 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import LuminDataCoordinator
-from .off_grid import is_demo_mode, mode_name
+from .off_grid import is_demo_mode, mode_name, panel_attributes
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -79,6 +79,13 @@ class LuminPanelConnectivity(
     def is_on(self) -> bool:
         return self.coordinator.is_panel_available(self._panel.guid)
 
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "lumin_kind": "panel_connectivity",
+            **panel_attributes(self._panel),
+        }
+
 
 class LuminCircuitActive(
     CoordinatorEntity[LuminDataCoordinator], BinarySensorEntity
@@ -132,6 +139,24 @@ class LuminCircuitActive(
         if not circuit:
             return None
         return circuit.get("active", False)
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        circuit = (
+            self.coordinator.get_circuit(self._panel.guid, self._circuit_id) or {}
+        )
+        return {
+            "lumin_kind": "circuit_active",
+            **panel_attributes(self._panel),
+            "circuit_id": self._circuit_id,
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
+            "power_on": circuit.get("power_on", False),
+            "active": circuit.get("active", False),
+            "main": circuit.get("main", False),
+        }
 
     @property
     def available(self) -> bool:
@@ -189,6 +214,8 @@ class LuminModeActive(
         if mode is None:
             return {}
         return {
+            "lumin_kind": "mode_active",
+            **panel_attributes(self._panel, mode),
             "mode_id": self._mode_id,
             "mode_name": mode_name(mode),
             "enabled": bool(mode.get("power_on", False)),

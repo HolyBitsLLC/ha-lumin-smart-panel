@@ -52,6 +52,7 @@ from .off_grid import (
     build_mode_summary,
     is_demo_mode,
     mode_name,
+    panel_attributes,
 )
 
 _LOGGER = logging.getLogger(__name__)
@@ -180,15 +181,27 @@ class LuminCircuitPowerSensor(
         if circuit:
             circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
             self._attr_name = f"{circuit_name} Power"
-            self._attr_extra_state_attributes = {
-                "circuit_id": self._circuit_id,
-                "circuit_num": circuit.get("num"),
-                "power_on": circuit.get("power_on", False),
-                "active": circuit.get("active", False),
-                "main": circuit.get("main", False),
-                "paired": bool(circuit.get("pair")),
-            }
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        circuit = (
+            self.coordinator.get_circuit(self._panel.guid, self._circuit_id) or {}
+        )
+        return {
+            "lumin_kind": "circuit_power",
+            **panel_attributes(self._panel),
+            "circuit_id": self._circuit_id,
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
+            "power_on": circuit.get("power_on", False),
+            "active": circuit.get("active", False),
+            "main": circuit.get("main", False),
+            "paired": bool(circuit.get("pair")),
+            "spm_control_pref": circuit.get("spm_control_pref", ""),
+        }
 
     @property
     def available(self) -> bool:
@@ -247,15 +260,27 @@ class LuminCircuitMaxPowerSensor(
             self._attr_native_value = circuit.get("max_power", 0)
             circuit_name = circuit.get("name", f"Circuit {self._circuit_num}")
             self._attr_name = f"{circuit_name} Peak Power"
-            self._attr_extra_state_attributes = {
-                "circuit_id": self._circuit_id,
-                "circuit_num": circuit.get("num"),
-                "active": circuit.get("active", False),
-                "power_on": circuit.get("power_on", False),
-                "main": circuit.get("main", False),
-                "spm_control_pref": circuit.get("spm_control_pref", ""),
-            }
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        circuit = (
+            self.coordinator.get_circuit(self._panel.guid, self._circuit_id) or {}
+        )
+        return {
+            "lumin_kind": "circuit_max_power",
+            **panel_attributes(self._panel),
+            "circuit_id": self._circuit_id,
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
+            "active": circuit.get("active", False),
+            "power_on": circuit.get("power_on", False),
+            "main": circuit.get("main", False),
+            "spm_control_pref": circuit.get("spm_control_pref", ""),
+            "sem_shed_threshold": circuit.get("sem_shed_threshold"),
+        }
 
     @property
     def available(self) -> bool:
@@ -378,6 +403,24 @@ class LuminCircuitEnergySensor(
             self._attr_name = f"{circuit_name} Energy"
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        circuit = (
+            self.coordinator.get_circuit(self._panel.guid, self._circuit_id) or {}
+        )
+        return {
+            "lumin_kind": "circuit_energy",
+            **panel_attributes(self._panel),
+            "circuit_id": self._circuit_id,
+            "circuit_num": circuit.get("num", self._circuit_num),
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            ),
+            "power_on": circuit.get("power_on", False),
+            "active": circuit.get("active", False),
+            "main": circuit.get("main", False),
+        }
+
+    @property
     def available(self) -> bool:
         if self.coordinator.is_pair_leg(self._circuit_id):
             return False
@@ -429,6 +472,13 @@ class LuminPanelTotalPowerSensor(
         total = self.coordinator.get_panel_power(self._panel.guid)
         self._attr_native_value = None if total is None else round(total, 0)
         self.async_write_ha_state()
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "lumin_kind": "panel_total_power",
+            **panel_attributes(self._panel),
+        }
 
     @property
     def available(self) -> bool:
@@ -530,6 +580,13 @@ class LuminPanelTotalEnergySensor(
         self.async_write_ha_state()
 
     @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        return {
+            "lumin_kind": "panel_total_energy",
+            **panel_attributes(self._panel),
+        }
+
+    @property
     def available(self) -> bool:
         return (
             self.coordinator.is_panel_available(self._panel.guid)
@@ -598,11 +655,15 @@ class LuminModeStatusSensor(
         mode = self._mode()
         if mode is None:
             return {}
-        return build_mode_summary(
-            mode,
-            self.coordinator.get_circuits(self._panel.guid),
-            self.coordinator.get_batteries(self._panel.guid),
-        )
+        return {
+            "lumin_kind": "mode_status",
+            **build_mode_summary(
+                mode,
+                self.coordinator.get_circuits(self._panel.guid),
+                self.coordinator.get_batteries(self._panel.guid),
+            ),
+            **panel_attributes(self._panel, mode),
+        }
 
 
 class LuminBatterySocSensor(
@@ -666,4 +727,8 @@ class LuminBatterySocSensor(
         storage = self._storage()
         if storage is None:
             return {}
-        return battery_summary(storage)
+        return {
+            **battery_summary(storage),
+            **panel_attributes(self._panel),
+            "lumin_kind": "battery_soc",
+        }

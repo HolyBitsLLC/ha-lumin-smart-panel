@@ -16,6 +16,7 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 - **Circuit control**: Toggle individual circuit relays on/off
 - **Off-Grid Manager / Smart Power Mode**: read Lumin's `Off-Grid Mode` and `Smart Power Mode` configuration (enabled/running state, power limit, Essential/Optional/Undesired circuits, optional priority order, battery SOC shed thresholds, protected circuits, batteries) and change the settings from Home Assistant
 - **Battery status**: state-of-charge sensors for batteries Lumin has integrated (for example Enphase), when the panel reports them
+- **Built-in Lumin dashboard**: loading the integration automatically registers a **Lumin** sidebar panel with all controls, readouts, per-relay live power and 24h power history graphs — no Lovelace YAML or manual dashboard setup required
 - **Automatic token refresh**: the stored Auth0 refresh token is exchanged for a new access token before expiry, on any 401, and at startup — so a Home Assistant restart after downtime recovers without re-entering anything
 - **Reauth flow**: if the refresh token itself is revoked (e.g. the Lumin password changed), Home Assistant prompts once for fresh token data instead of silently degrading
 - **Easy setup**: paste the entire Local Storage JSON blob from the Lumin portal — the integration extracts tokens automatically
@@ -99,6 +100,46 @@ entities simply stay absent while the existing power/energy/relay entities keep
 working. Battery data comes from whichever storage integration Lumin reports
 (e.g. Enphase; Enphase only reports state of charge in Lumin, so the
 remaining-energy estimate is intentionally omitted there).
+
+### Built-in Lumin dashboard panel
+
+When the integration loads, it registers a sidebar panel named **Lumin**
+(icon `mdi:transmission-tower`, URL path `/lumin`) via
+`panel_custom.async_register_panel` and serves its dependency-free Web
+Component (`frontend/lumin-panel.js`, native Shadow DOM, no build step) as a
+static file at `/lumin-panel/lumin-panel.js` using
+`hass.http.async_register_static_paths` (`StaticPathConfig`, manifest
+dependencies `http`/`frontend`). Registration is idempotent across multiple
+config entries, reloads and HA restarts; config-entry reloads keep the panel
+registered, and the panel is only removed when the last Lumin config entry is
+deleted.
+
+The panel discovers every Lumin panel, mode and circuit dynamically from
+`hass.states` (using the `lumin_kind`, `panel_name`, `lsp_id`, `circuit_id` and
+`mode_id` attributes exposed by the integration's entities), so future panels
+and circuits appear without editing YAML:
+
+- Per panel: total power, total energy, connectivity, battery state of charge
+  (if Lumin reports storage), and Smart Power / Off-Grid mode cards with
+  enable switch, active/standby status, power limit control, essential /
+  optional / undesired / monitored / protected counts, optional priority
+  order, battery status and collapsible raw mode details.
+- Per controllable circuit/relay: live power (W), total energy (kWh), peak
+  power (W), relay toggle, off-grid category select
+  (`essential`/`optional`/`undesired`), battery shed SOC number, legacy
+  Off-Grid protected toggle, active indicator and a responsive inline-SVG
+  **24h power history graph**.
+- Controls call standard Home Assistant services through
+  `hass.callService` (`switch.turn_on`/`turn_off`, `select.select_option`,
+  `number.set_value`) and re-render from live `hass.states` updates. The 24h
+  graphs query `recorder/statistics_during_period` (5-minute mean/max,
+  refreshed every 5 minutes) via `hass.callWS` and fall back to
+  `history/history_during_period` for sensors without statistics; if the user
+  or recorder cannot provide that data, the card shows a clear message without
+  breaking the controls.
+- Layout is full-width and responsive (wrapping names, fluid grids, mobile and
+  desktop), follows Home Assistant light/dark theme variables, and clearly
+  marks disabled/unavailable controls and missing entities.
 
 Circuits the panel reports as `hidden` (an internal auxiliary CT, an unused
 line) still get their power and energy entities, but they are **disabled by
