@@ -201,6 +201,24 @@ def _circuit_ref(circuits: list[dict[str, Any]], circuit_id: Any) -> dict[str, A
     return {"id": circuit_id, "name": circuit_name(circuits, circuit_id)}
 
 
+def panel_attributes(
+    panel: Any, mode: dict[str, Any] | None = None
+) -> dict[str, Any]:
+    """Stable panel identity attributes for the Lumin dashboard frontend."""
+    lsp_id = None
+    if isinstance(mode, dict):
+        lsp_id = mode.get("lsp_id")
+    if lsp_id in (None, "", 0):
+        lsp_id = getattr(panel, "lsp_id", None)
+    attrs: dict[str, Any] = {
+        "panel_name": getattr(panel, "name", None),
+        "panel_guid": getattr(panel, "guid", None),
+    }
+    if lsp_id is not None:
+        attrs["lsp_id"] = lsp_id
+    return attrs
+
+
 def battery_label(storage: dict[str, Any]) -> str:
     """Display label for a battery/storage record from /batteries."""
     integration = storage.get("integration")

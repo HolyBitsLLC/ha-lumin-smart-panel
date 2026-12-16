@@ -848,6 +848,113 @@ def test_battery_soc_sensor(env) -> None:
     assert attrs["energy_available_wh"] == 7350.0
 
 
+def test_entities_expose_dashboard_discovery_metadata(env) -> None:
+    coordinator, panel, _client, _hass_errors = env
+    sensor_mod = submodule("sensor")
+    switch_mod = submodule("switch")
+    select_mod = submodule("select")
+    number_mod = submodule("number")
+    binary_mod = submodule("binary_sensor")
+    circuit_a = next(item for item in CIRCUITS if item["id"] == 101)
+    circuit_b = next(item for item in CIRCUITS if item["id"] == 102)
+
+    mode_status = sensor_mod.LuminModeStatusSensor(
+        coordinator, panel, SPM_MODE
+    )
+    attrs = mode_status.extra_state_attributes
+    assert attrs["lumin_kind"] == "mode_status"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["panel_guid"] == GUID
+    assert attrs["lsp_id"] == 1
+
+    mode_switch = switch_mod.LuminModeSwitch(coordinator, panel, SPM_MODE)
+    attrs = mode_switch.extra_state_attributes
+    assert attrs["lumin_kind"] == "mode_switch"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["mode_name"] == "Smart Power Mode"
+
+    power_limit = number_mod.LuminModePowerLimitNumber(
+        coordinator, panel, SPM_MODE
+    )
+    attrs = power_limit.extra_state_attributes
+    assert attrs["lumin_kind"] == "mode_power_limit"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["lsp_id"] == 1
+
+    category = select_mod.LuminCircuitCategorySelect(
+        coordinator, panel, SPM_MODE, circuit_b
+    )
+    attrs = category.extra_state_attributes
+    assert attrs["lumin_kind"] == "circuit_off_grid_category"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["panel_guid"] == GUID
+    assert attrs["circuit_id"] == 102
+    assert attrs["circuit_name"] == "Load B"
+
+    shed_soc = number_mod.LuminCircuitShedSocNumber(
+        coordinator, panel, SPM_MODE, circuit_a
+    )
+    attrs = shed_soc.extra_state_attributes
+    assert attrs["lumin_kind"] == "circuit_off_grid_shed_soc"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["circuit_id"] == 101
+    assert attrs["circuit_name"] == "Load A"
+
+    relay = switch_mod.LuminCircuitSwitch(coordinator, panel, circuit_a)
+    attrs = relay.extra_state_attributes
+    assert attrs["lumin_kind"] == "circuit_switch"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["circuit_id"] == 101
+    assert attrs["circuit_name"] == "Load A"
+    assert attrs["lsp_id"] == 456
+
+    protected = switch_mod.LuminCircuitProtectedSwitch(
+        coordinator, panel, circuit_a
+    )
+    attrs = protected.extra_state_attributes
+    assert attrs["lumin_kind"] == "circuit_off_grid_protected"
+    assert attrs["circuit_id"] == 101
+    assert attrs["panel_name"] == "Test Panel"
+
+    power_sensor = sensor_mod.LuminCircuitPowerSensor(
+        coordinator, panel, circuit_a
+    )
+    attrs = power_sensor.extra_state_attributes
+    assert attrs["lumin_kind"] == "circuit_power"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["panel_guid"] == GUID
+    assert attrs["circuit_id"] == 101
+    assert attrs["circuit_name"] == "Load A"
+    assert attrs["lsp_id"] == 456
+
+    total_power = sensor_mod.LuminPanelTotalPowerSensor(coordinator, panel)
+    attrs = total_power.extra_state_attributes
+    assert attrs["lumin_kind"] == "panel_total_power"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["lsp_id"] == 456
+
+    battery_sensor = sensor_mod.LuminBatterySocSensor(
+        coordinator, panel, BATTERY
+    )
+    attrs = battery_sensor.extra_state_attributes
+    assert attrs["lumin_kind"] == "battery_soc"
+    assert attrs["panel_name"] == "Test Panel"
+
+    mode_active = binary_mod.LuminModeActive(
+        coordinator, panel, SPM_MODE
+    )
+    attrs = mode_active.extra_state_attributes
+    assert attrs["lumin_kind"] == "mode_active"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["lsp_id"] == 1
+
+    connectivity = binary_mod.LuminPanelConnectivity(coordinator, panel)
+    attrs = connectivity.extra_state_attributes
+    assert attrs["lumin_kind"] == "panel_connectivity"
+    assert attrs["panel_name"] == "Test Panel"
+    assert attrs["lsp_id"] == 456
+
+
 def test_shed_soc_entities_created_without_batteries_or_thresholds(pkg) -> None:
     panel = _Panel()
     bare_mode = {

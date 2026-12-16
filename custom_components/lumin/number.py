@@ -23,6 +23,7 @@ from .off_grid import (
     is_smart_power_mode,
     mode_category,
     mode_name,
+    panel_attributes,
     set_power_limit,
     set_shed_threshold,
 )
@@ -136,6 +137,8 @@ class LuminModePowerLimitNumber(
         if mode is None:
             return {}
         return {
+            "lumin_kind": "mode_power_limit",
+            **panel_attributes(self._panel, mode),
             "mode_id": self._mode_id,
             "mode_name": mode_name(mode),
             "enabled": bool(mode.get("power_on", False)),
@@ -252,10 +255,19 @@ class LuminCircuitShedSocNumber(
         circuit = self._circuit()
         explicit = get_shed_threshold(mode, self._circuit_id, circuit)
         return {
+            "lumin_kind": "circuit_off_grid_shed_soc",
+            **panel_attributes(self._panel, mode),
             "mode_id": self._mode_id,
             "mode_name": mode_name(mode),
             "circuit_id": self._circuit_id,
-            "circuit_num": self._circuit_num,
+            "circuit_num": circuit.get("num", self._circuit_num)
+            if circuit
+            else self._circuit_num,
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            )
+            if circuit
+            else f"Circuit {self._circuit_num}",
             "category": mode_category(mode, self._circuit_id),
             "explicitly_set": explicit is not None,
             "default_soc": DEFAULT_SHED_SOC,

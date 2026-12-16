@@ -22,6 +22,7 @@ from .off_grid import (
     is_smart_power_mode,
     mode_category,
     mode_name,
+    panel_attributes,
     set_mode_category,
 )
 
@@ -139,10 +140,19 @@ class LuminCircuitCategorySelect(
             self._panel.guid, self._circuit_id
         )
         return {
+            "lumin_kind": "circuit_off_grid_category",
+            **panel_attributes(self._panel, mode),
             "mode_id": self._mode_id,
             "mode_name": mode_name(mode),
             "circuit_id": self._circuit_id,
-            "circuit_num": self._circuit_num,
+            "circuit_num": circuit.get("num", self._circuit_num)
+            if circuit
+            else self._circuit_num,
+            "circuit_name": circuit.get(
+                "name", f"Circuit {self._circuit_num}"
+            )
+            if circuit
+            else f"Circuit {self._circuit_num}",
             "category": self.current_option,
             "shed_at_soc": get_shed_threshold(
                 mode, self._circuit_id, circuit

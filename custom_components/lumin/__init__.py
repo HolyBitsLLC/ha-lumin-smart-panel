@@ -34,6 +34,10 @@ from .const import (
     PLATFORMS,
 )
 from .coordinator import LuminDataCoordinator
+from .panel import (
+    async_register_panel_for_entry,
+    async_unregister_panel_for_entry,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -135,6 +139,8 @@ async def async_setup_entry(hass: HomeAssistant, entry: LuminConfigEntry) -> boo
 
     await hass.config_entries.async_forward_entry_setups(entry, PLATFORMS)
 
+    await async_register_panel_for_entry(hass, entry)
+
     return True
 
 
@@ -142,4 +148,11 @@ async def async_unload_entry(hass: HomeAssistant, entry: LuminConfigEntry) -> bo
     """Unload a config entry."""
     coordinator: LuminDataCoordinator = entry.runtime_data
     await coordinator.async_shutdown_websockets()
+    # Keep the dashboard panel registered across reloads; it is removed by
+    # async_remove_entry only when the last config entry is deleted.
     return await hass.config_entries.async_unload_platforms(entry, PLATFORMS)
+
+
+async def async_remove_entry(hass: HomeAssistant, entry: LuminConfigEntry) -> None:
+    """Remove the dashboard panel when the last config entry is deleted."""
+    await async_unregister_panel_for_entry(hass, entry)
