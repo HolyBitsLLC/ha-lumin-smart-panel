@@ -110,12 +110,35 @@ def _extract_mode(payload: Any) -> dict[str, Any] | None:
     return None
 
 
-def _extract_dict_list(payload: Any, key: str) -> list[dict[str, Any]]:
-    """Return a list of dicts under ``key`` (or a bare list response)."""
-    items = payload.get(key) if isinstance(payload, dict) else payload
-    if not isinstance(items, list):
+def _extract_dict_list(payload: Any, *keys: str) -> list[dict[str, Any]]:
+    """Return a list of dicts under any of ``keys`` (or a bare list).
+
+    Lumin's v2 API normally wraps collections as ``{"modes": [...]}`` or
+    ``{"storages": [...]}``, but field/wrapper naming has drifted between
+    endpoints and clients (for example ``batteries`` vs ``storages``, a bare
+    list, a single-object ``storage``/``battery`` response, or a ``data``
+    envelope).  Accept those shapes defensively; an unknown shape returns an
+    empty list so callers keep their cached values instead of crashing.
+    """
+    if isinstance(payload, list):
+        return [item for item in payload if isinstance(item, dict)]
+    if not isinstance(payload, dict):
         return []
-    return [item for item in items if isinstance(item, dict)]
+
+    for key in keys:
+        value = payload.get(key)
+        if isinstance(value, list):
+            return [item for item in value if isinstance(item, dict)]
+        if isinstance(value, dict) and any(
+            field in value for field in ("uuid", "id", "state_of_charge")
+        ):
+            # Single-resource shapes such as {"storage": {...}}.
+            return [value]
+
+    nested = payload.get("data")
+    if isinstance(nested, (dict, list)):
+        return _extract_dict_list(nested, *keys)
+    return []
 
 
 def client_id_candidates(
@@ -522,7 +545,7 @@ class LuminLocalClient:
         if not lsp_id:
             raise LuminConnectionError("Panel lsp_id not known")
         data = await self._request("GET", f"/v2/lsps/{lsp_id}/modes")
-        return _extract_dict_list(data, "modes")
+        return _extract_dict_list(data, "modes", "mode")
 
     async def update_mode(
         self, mode_id: Any, mode: dict[str, Any]
@@ -562,7 +585,9 @@ class LuminLocalClient:
         if not lsp_id:
             raise LuminConnectionError("Panel lsp_id not known")
         data = await self._request("GET", f"/v2/lsps/{lsp_id}/batteries")
-        return _extract_dict_list(data, "storages")
+        return _extract_dict_list(
+            data, "storages", "batteries", "storage", "battery"
+        )
 
     async def test_connection(self) -> bool:
         """Test if we can connect to the panel locally."""
@@ -663,7 +688,7 @@ class LuminCloudClient:
     async def get_modes(self, lsp_id: int) -> list[dict[str, Any]]:
         """Get Off-Grid Manager / Smart Power Mode mode objects."""
         data = await self._request("GET", f"/v2/lsps/{lsp_id}/modes")
-        return _extract_dict_list(data, "modes")
+        return _extract_dict_list(data, "modes", "mode")
 
     async def update_mode(
         self, lsp_id: int, mode_id: Any, mode: dict[str, Any]
@@ -696,7 +721,9 @@ class LuminCloudClient:
     async def get_batteries(self, lsp_id: int) -> list[dict[str, Any]]:
         """Get battery/storage status records for this panel."""
         data = await self._request("GET", f"/v2/lsps/{lsp_id}/batteries")
-        return _extract_dict_list(data, "storages")
+        return _extract_dict_list(
+            data, "storages", "batteries", "storage", "battery"
+        )
 
     async def get_locations(self) -> list[dict[str, Any]]:
         """Get account locations (each location groups panels)."""

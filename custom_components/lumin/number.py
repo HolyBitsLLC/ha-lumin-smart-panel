@@ -35,26 +35,24 @@ async def async_setup_entry(
     entry: ConfigEntry,
     async_add_entities: AddEntitiesCallback,
 ) -> None:
-    """Create power-limit and battery-shed-SOC number entities."""
+    """Create power-limit and battery-shed-SOC number entities.
+
+    Shed-SOC numbers are created for every controllable, non-main, non-hidden
+    circuit of each Smart Power Mode even when no battery storage or explicit
+    threshold map is present yet.  Lumin's UI defaults unset thresholds to
+    ``DEFAULT_SHED_SOC`` (50%); the entity reports that default and the first
+    write creates/populates ``sem_shed_thresholds`` on the mode.
+    """
     coordinator: LuminDataCoordinator = entry.runtime_data
     entities: list[NumberEntity] = []
 
     for guid, panel in coordinator.client.panels.items():
         circuits = coordinator.get_circuits(guid)
-        batteries = coordinator.get_batteries(guid)
         for mode in coordinator.get_modes(guid):
             if mode.get("id") is None or not is_smart_power_mode(mode):
                 continue
             entities.append(LuminModePowerLimitNumber(coordinator, panel, mode))
 
-            thresholds = mode.get("sem_shed_thresholds")
-            has_thresholds = isinstance(thresholds, dict)
-            has_circuit_threshold = any(
-                circuit.get("sem_shed_threshold") is not None
-                for circuit in circuits
-            )
-            if not (batteries or has_thresholds or has_circuit_threshold):
-                continue
             for circuit in circuits:
                 circuit_id = circuit.get("id")
                 if circuit_id is None:

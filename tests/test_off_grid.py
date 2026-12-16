@@ -357,6 +357,36 @@ def test_cloud_client_reads_modes_batteries_and_updates_mode() -> None:
     assert session.calls[0]["headers"]["Authorization"] == "Bearer tok"
 
 
+def test_batteries_parsing_accepts_alternate_keys_and_shapes() -> None:
+    session = _RecordingSession(
+        [
+            _FakeResponse(200, {"batteries": [copy.deepcopy(BATTERY)]}),
+            _FakeResponse(200, [copy.deepcopy(BATTERY)]),
+            _FakeResponse(
+                200, {"data": {"batteries": [copy.deepcopy(BATTERY)]}}
+            ),
+            _FakeResponse(200, {"storage": copy.deepcopy(BATTERY)}),
+            _FakeResponse(200, {"storages": None}),
+            _FakeResponse(200, {"unexpected": {}}),
+        ]
+    )
+    client = api.LuminCloudClient(session, "tok")
+
+    for _ in range(4):
+        assert asyncio.run(client.get_batteries(123)) == [BATTERY]
+    assert asyncio.run(client.get_batteries(123)) == []
+    assert asyncio.run(client.get_batteries(123)) == []
+
+
+def test_local_batteries_parsing_accepts_batteries_key() -> None:
+    session = _RecordingSession(
+        [_FakeResponse(200, {"batteries": [copy.deepcopy(BATTERY)]})]
+    )
+    panel = api.LuminPanel("192.0.2.10", GUID, "Test Panel", 456)
+    client = api.LuminLocalClient(session, panel, "tok")
+    assert asyncio.run(client.get_batteries()) == [BATTERY]
+
+
 def test_cloud_client_toggle_on_uses_on_value_and_missing_mode_fails() -> None:
     session = _RecordingSession(
         [
@@ -487,9 +517,9 @@ class _FakeClient:
         batteries: list[dict] | None = None,
     ) -> None:
         self.panels = {panel.guid: panel}
-        self.circuits = copy.deepcopy(circuits or CIRCUITS)
-        self.modes = copy.deepcopy(modes or [SPM_MODE])
-        self.batteries = copy.deepcopy(batteries or [BATTERY])
+        self.circuits = copy.deepcopy(CIRCUITS if circuits is None else circuits)
+        self.modes = copy.deepcopy([SPM_MODE] if modes is None else modes)
+        self.batteries = copy.deepcopy([BATTERY] if batteries is None else batteries)
         self.mode_error: Exception | None = None
         self.battery_error: Exception | None = None
         self.calls: list[tuple] = []
@@ -816,6 +846,67 @@ def test_battery_soc_sensor(env) -> None:
     assert attrs["integration_status"] == "connected"
     assert attrs["capacity_wh"] == 10000
     assert attrs["energy_available_wh"] == 7350.0
+
+
+def test_shed_soc_entities_created_without_batteries_or_thresholds(pkg) -> None:
+    panel = _Panel()
+    bare_mode = {
+        key: value
+        for key, value in SPM_MODE.items()
+        if key != "sem_shed_thresholds"
+    }
+    client = _FakeClient(panel, modes=[bare_mode], batteries=[])
+    coordinator = _make_coordinator(pkg, client)
+    coordinator.data = asyncio.run(coordinator._async_update_data())
+    assert coordinator.get_batteries(GUID) == []
+    assert "sem_shed_thresholds" not in coordinator.get_mode(GUID, "mode-spm")
+
+    entry = sys.modules["homeassistant.config_entries"].ConfigEntry()
+    entry.runtime_data = coordinator
+
+    number_entities: list = []
+    asyncio.run(
+        submodule("number").async_setup_entry(
+            object(), entry, number_entities.extend
+        )
+    )
+    by_id = {entity.unique_id: entity for entity in number_entities}
+    # Controllable non-main non-hidden circuits 101, 102, 103 only.
+    for circuit_id in (101, 102, 103):
+        assert (
+            f"lumin_{GUID}_{circuit_id}_off_grid_shed_soc_mode-spm" in by_id
+        )
+    assert f"lumin_{GUID}_100_off_grid_shed_soc_mode-spm" not in by_id
+    assert f"lumin_{GUID}_104_off_grid_shed_soc_mode-spm" not in by_id
+    assert f"lumin_{GUID}_mode_mode-spm_power_limit" in by_id
+
+    shed_entity = by_id[f"lumin_{GUID}_101_off_grid_shed_soc_mode-spm"]
+    assert shed_entity.native_value == 50.0
+    assert shed_entity.extra_state_attributes["explicitly_set"] is False
+    assert shed_entity.extra_state_attributes["default_soc"] == 50
+
+    # Select still reads the existing category on the same bare mode.
+    select_entities: list = []
+    asyncio.run(
+        submodule("select").async_setup_entry(
+            object(), entry, select_entities.extend
+        )
+    )
+    select_by_id = {entity.unique_id: entity for entity in select_entities}
+    select_entity = select_by_id[
+        f"lumin_{GUID}_102_off_grid_category_mode-spm"
+    ]
+    assert select_entity.current_option == "optional"
+
+    asyncio.run(shed_entity.async_set_native_value(35))
+    assert shed_entity.native_value == 35.0
+    assert shed_entity.extra_state_attributes["explicitly_set"] is True
+    sent_mode = client.calls[-1][2]
+    assert sent_mode["sem_shed_thresholds"] == {"101": 35}
+    assert sent_mode["spm_essential_circuit_ids"] == [101]
+    assert sent_mode["spm_optional_circuit_ids"] == [102, 103]
+    assert sent_mode["unknown_field"] == {"keep": ["me"]}
+    assert "sem_shed_thresholds" not in bare_mode
 
 
 def test_platform_setups_create_new_entities(pkg, env) -> None:
