@@ -14,6 +14,8 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 - **Staleness-aware**: a WebSocket that stops delivering makes its entities go `unknown` instead of holding a frozen wattage, and the gap is left out of the energy totals rather than integrated
 - **Multi-panel support**: Discover and manage multiple Lumin Smart Panels from one integration
 - **Circuit control**: Toggle individual circuit relays on/off
+- **Off-Grid Manager / Smart Power Mode**: read Lumin's `Off-Grid Mode` and `Smart Power Mode` configuration (enabled/running state, power limit, Essential/Optional/Undesired circuits, optional priority order, battery SOC shed thresholds, protected circuits, batteries) and change the settings from Home Assistant
+- **Battery status**: state-of-charge sensors for batteries Lumin has integrated (for example Enphase), when the panel reports them
 - **Automatic token refresh**: the stored Auth0 refresh token is exchanged for a new access token before expiry, on any 401, and at startup — so a Home Assistant restart after downtime recovers without re-entering anything
 - **Reauth flow**: if the refresh token itself is revoked (e.g. the Lumin password changed), Home Assistant prompts once for fresh token data instead of silently degrading
 - **Easy setup**: paste the entire Local Storage JSON blob from the Lumin portal — the integration extracts tokens automatically
@@ -37,6 +39,62 @@ Local-first Home Assistant integration for [Lumin Smart Panels](https://www.lumi
 | `sensor` | `sensor.lumin_{panel}_total_power` | Sum of all circuit power (W) — real-time whole-panel gauge |
 | `sensor` | `sensor.lumin_{panel}_total_energy` | Accumulated whole-panel energy (kWh) — use for Grid Consumption |
 | `binary_sensor` | `binary_sensor.lumin_{panel}_connectivity` | Panel reachable on local network |
+
+### Off-Grid Manager / Smart Power Mode
+
+Lumin calls this feature **Off-Grid Mode** and **Smart Power Mode** in the app
+(the newer Lumin v3 docs call the same configuration the **Off-Grid Manager**).
+The integration reads and writes it through the same v2 endpoints the Lumin
+portal uses, `/v2/lsps/{lsp_id}/modes` and `/v2/lsps/{lsp_id}/batteries`, local
+first with cloud fallback.
+
+Entities are named with Home Assistant's device+entity naming, so a panel named
+"Downstairs" and a circuit named "Kitchen" produce IDs like the ones below.
+Actual IDs may pick up a `_2` suffix if you have duplicate names.
+
+| Entity Type | Example Entity ID | Description |
+|---|---|---|
+| `switch` | `switch.downstairs_smart_power_mode` | Enable/disable the mode (`power_on`) |
+| `switch` | `switch.downstairs_off_grid_mode` | Legacy Off-Grid Mode enable/disable |
+| `sensor` | `sensor.downstairs_smart_power_mode_status` | `active` while the mode is running (grid outage) or `inactive`; attributes contain the full mapped configuration |
+| `binary_sensor` | `binary_sensor.downstairs_smart_power_mode_active` | On while the mode is active |
+| `number` | `number.downstairs_smart_power_mode_power_limit` | Smart Power Mode power limit in watts |
+| `select` | `select.downstairs_kitchen_off_grid_category` | Move a circuit between `essential`, `optional` and `undesired` |
+| `number` | `number.downstairs_kitchen_off_grid_shed_soc` | Battery SOC percentage at which that circuit is shed (0–100) |
+| `switch` | `switch.downstairs_kitchen_off_grid_protected` | Legacy Off-Grid Mode: protect a circuit from being shed |
+| `sensor` | `sensor.downstairs_enphase_battery_state_of_charge` | Battery SOC reported by Lumin's storage integration (%) |
+
+The mode status sensor's attributes include `enabled`, `active`,
+`power_limit_w`, `monitor_circuits`, `essential_circuits`,
+`optional_circuits` (ordered, with `priority` and `shed_at_soc`),
+`undesired_circuits`, `protected_circuits`, `shed_circuits`, `soc_thresholds`,
+`circuits`, `batteries` and `raw_mode`. Sensor/select/number/switch updates
+verify the API response before updating cached state and raise a UI error on
+failure rather than pretending the change succeeded.
+
+> **Caution:** these controls change real outage behavior. Enabling a mode or
+> moving a circuit into `undesired` makes Lumin shed that relay on the next
+> grid outage. Changes require a Lumin account with control/edit permission for
+> the system, and take effect after Lumin accepts them (the integration applies
+> the API response immediately and also polls every 30 s). Smart Power Mode
+> cannot be enabled with a power limit of `0` W. The optional priority order is
+> shown in attributes; changing categories works from Home Assistant, while
+> fine-grained reordering remains available in the Lumin app.
+
+**Data source note:** Lumin's public v3 System API documents
+`GET/PUT/DELETE /systems/{system_id}/off-grid-manager` at
+`https://api.luminsmart.io/v3`, but that API addresses systems, circuits and
+batteries by v3 KSUID ids rather than the legacy `lsp_id`/circuit ids already
+stored by this integration (and enabling it is a separate `/automations/{id}`
+PATCH). Lumin's own portal configures the same settings with
+`/v2/lsps/{lsp_id}/modes` and `/v2/lsps/{lsp_id}/batteries`, which works with
+the existing Auth0 token and local-first paths, so that is what is implemented
+here. If a panel/firmware does not serve those v2 endpoints locally the cloud
+fallback is used; on a local-only entry without cloud access the mode/battery
+entities simply stay absent while the existing power/energy/relay entities keep
+working. Battery data comes from whichever storage integration Lumin reports
+(e.g. Enphase; Enphase only reports state of charge in Lumin, so the
+remaining-energy estimate is intentionally omitted there).
 
 Circuits the panel reports as `hidden` (an internal auxiliary CT, an unused
 line) still get their power and energy entities, but they are **disabled by
@@ -155,7 +213,7 @@ Home Assistant
        ├── Local REST Client
        │    └── https://{panel_ip}:443/v2/lsps/* (self-signed TLS)
        └── Cloud REST Client
-            └── https://api.luminsmart.com/v2/lsps/*
+            └── https://api.luminsmart.com/v2/lsps/* (incl. /modes, /batteries)
 ```
 
 - **Local-first**: Always tries the local panel API first, falls back to cloud if unreachable

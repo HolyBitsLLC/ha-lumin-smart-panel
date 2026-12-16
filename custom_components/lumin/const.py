@@ -32,4 +32,4 @@ CONF_TOKEN_EXPIRES_AT = "token_expires_at"
 CONF_USE_CLOUD_FALLBACK = "use_cloud_fallback"
 
 # Platforms
-PLATFORMS = ["switch", "sensor", "binary_sensor"]
+PLATFORMS = ["switch", "sensor", "binary_sensor", "select", "number"]

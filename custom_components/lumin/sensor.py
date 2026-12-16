@@ -46,6 +46,13 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import LuminDataCoordinator
+from .off_grid import (
+    battery_label,
+    battery_summary,
+    build_mode_summary,
+    is_demo_mode,
+    mode_name,
+)
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -98,6 +105,18 @@ async def async_setup_entry(
         # Panel-level aggregate sensors
         entities.append(LuminPanelTotalPowerSensor(coordinator, panel))
         entities.append(LuminPanelTotalEnergySensor(coordinator, panel))
+
+        # Off-grid manager / Smart Power Mode status and settings summary
+        for mode in coordinator.get_modes(guid):
+            if mode.get("id") is None or is_demo_mode(mode):
+                continue
+            entities.append(LuminModeStatusSensor(coordinator, panel, mode))
+
+        # Battery/storage state of charge reported by Lumin storage integrations
+        for storage in coordinator.get_batteries(guid):
+            if storage.get("uuid") is None:
+                continue
+            entities.append(LuminBatterySocSensor(coordinator, panel, storage))
 
     async_add_entities(entities)
 
@@ -516,3 +535,135 @@ class LuminPanelTotalEnergySensor(
             self.coordinator.is_panel_available(self._panel.guid)
             and self.coordinator.panel_is_fresh(self._panel.guid)
         )
+
+
+class LuminModeStatusSensor(
+    CoordinatorEntity[LuminDataCoordinator], SensorEntity
+):
+    """Runtime status (active/inactive) and full settings for a Lumin mode.
+
+    This is the read-only view of Off-Grid Manager / Smart Power Mode state.
+    Attributes expose the power limit, monitor circuits, Essential/Optional/
+    Undesired circuit lists (with optional priority order and SOC shed
+    thresholds), protected circuits, batteries and the raw API object.
+    """
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:transmission-tower"
+
+    def __init__(
+        self,
+        coordinator: LuminDataCoordinator,
+        panel: Any,
+        mode: dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator)
+        self._panel = panel
+        self._mode_id = mode["id"]
+        self._attr_unique_id = (
+            f"lumin_{panel.guid}_mode_{self._mode_id}_status"
+        )
+        name = mode_name(mode) or f"Mode {self._mode_id}"
+        self._attr_name = f"{name} Status"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._panel.guid)},
+            name=self._panel.name,
+            manufacturer="Lumin",
+            model="Smart Panel",
+            sw_version=self._panel.firmware_version,
+        )
+
+    def _mode(self) -> dict[str, Any] | None:
+        return self.coordinator.get_mode(self._panel.guid, self._mode_id)
+
+    @property
+    def available(self) -> bool:
+        return (
+            self.coordinator.is_panel_available(self._panel.guid)
+            and self._mode() is not None
+        )
+
+    @property
+    def native_value(self) -> str | None:
+        mode = self._mode()
+        if mode is None:
+            return None
+        return "active" if mode.get("active") else "inactive"
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        mode = self._mode()
+        if mode is None:
+            return {}
+        return build_mode_summary(
+            mode,
+            self.coordinator.get_circuits(self._panel.guid),
+            self.coordinator.get_batteries(self._panel.guid),
+        )
+
+
+class LuminBatterySocSensor(
+    CoordinatorEntity[LuminDataCoordinator], SensorEntity
+):
+    """State of charge reported by a Lumin battery/storage integration."""
+
+    _attr_has_entity_name = True
+    _attr_device_class = SensorDeviceClass.BATTERY
+    _attr_state_class = SensorStateClass.MEASUREMENT
+    _attr_native_unit_of_measurement = "%"
+    _attr_icon = "mdi:battery"
+
+    def __init__(
+        self,
+        coordinator: LuminDataCoordinator,
+        panel: Any,
+        storage: dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator)
+        self._panel = panel
+        self._uuid = storage["uuid"]
+        self._attr_unique_id = (
+            f"lumin_{panel.guid}_battery_{self._uuid}_soc"
+        )
+        self._attr_name = (
+            f"{battery_label(storage)} Battery State of Charge"
+        )
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._panel.guid)},
+            name=self._panel.name,
+            manufacturer="Lumin",
+            model="Smart Panel",
+            sw_version=self._panel.firmware_version,
+        )
+
+    def _storage(self) -> dict[str, Any] | None:
+        return self.coordinator.get_battery(self._panel.guid, self._uuid)
+
+    @property
+    def available(self) -> bool:
+        return (
+            self.coordinator.is_panel_available(self._panel.guid)
+            and self._storage() is not None
+        )
+
+    @property
+    def native_value(self) -> float | None:
+        storage = self._storage()
+        if storage is None:
+            return None
+        summary = battery_summary(storage)
+        value = summary.get("state_of_charge")
+        return float(value) if value is not None else None
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        storage = self._storage()
+        if storage is None:
+            return {}
+        return battery_summary(storage)

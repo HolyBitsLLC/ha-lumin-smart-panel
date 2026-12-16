@@ -17,6 +17,7 @@ from homeassistant.helpers.update_coordinator import CoordinatorEntity
 
 from .const import DOMAIN
 from .coordinator import LuminDataCoordinator
+from .off_grid import is_demo_mode, mode_name
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -40,6 +41,12 @@ async def async_setup_entry(
                 entities.append(
                     LuminCircuitActive(coordinator, panel, circuit)
                 )
+
+        # Off-Grid Manager / Smart Power Mode is currently running (grid down)
+        for mode in coordinator.get_modes(guid):
+            if mode.get("id") is None or is_demo_mode(mode):
+                continue
+            entities.append(LuminModeActive(coordinator, panel, mode))
 
     async_add_entities(entities)
 
@@ -129,3 +136,68 @@ class LuminCircuitActive(
     @property
     def available(self) -> bool:
         return self.coordinator.is_panel_available(self._panel.guid)
+
+
+class LuminModeActive(
+    CoordinatorEntity[LuminDataCoordinator], BinarySensorEntity
+):
+    """Binary sensor: is this off-grid / smart power mode running?
+
+    The mode's ``active`` flag is set by Lumin while its conditions are in
+    effect (normally during a grid outage).
+    """
+
+    _attr_has_entity_name = True
+    _attr_icon = "mdi:transmission-tower"
+
+    def __init__(
+        self,
+        coordinator: LuminDataCoordinator,
+        panel: Any,
+        mode: dict[str, Any],
+    ) -> None:
+        super().__init__(coordinator)
+        self._panel = panel
+        self._mode_id = mode["id"]
+        self._attr_unique_id = (
+            f"lumin_{panel.guid}_mode_{self._mode_id}_active"
+        )
+        name = mode_name(mode) or f"Mode {self._mode_id}"
+        self._attr_name = f"{name} Active"
+
+    @property
+    def device_info(self) -> DeviceInfo:
+        return DeviceInfo(
+            identifiers={(DOMAIN, self._panel.guid)},
+            name=self._panel.name,
+            manufacturer="Lumin",
+            model="Smart Panel",
+            sw_version=self._panel.firmware_version,
+        )
+
+    def _mode(self) -> dict[str, Any] | None:
+        return self.coordinator.get_mode(self._panel.guid, self._mode_id)
+
+    @property
+    def is_on(self) -> bool:
+        mode = self._mode()
+        return bool(mode.get("active", False)) if mode is not None else False
+
+    @property
+    def extra_state_attributes(self) -> dict[str, Any]:
+        mode = self._mode()
+        if mode is None:
+            return {}
+        return {
+            "mode_id": self._mode_id,
+            "mode_name": mode_name(mode),
+            "enabled": bool(mode.get("power_on", False)),
+            "active": bool(mode.get("active", False)),
+        }
+
+    @property
+    def available(self) -> bool:
+        return (
+            self.coordinator.is_panel_available(self._panel.guid)
+            and self._mode() is not None
+        )
