@@ -155,7 +155,7 @@ def get_shed_threshold(
 
 
 def set_shed_threshold(
-    mode: dict[str, Any], circuit_id: Any, value: int | float
+    mode: dict[str, Any], circuit_id: Any, value: float
 ) -> dict[str, Any]:
     """Return a copy of ``mode`` with a circuit's SOC shed threshold set."""
     number = _as_number(value)
@@ -173,7 +173,7 @@ def set_shed_threshold(
     return updated
 
 
-def set_power_limit(mode: dict[str, Any], value: int | float) -> dict[str, Any]:
+def set_power_limit(mode: dict[str, Any], value: float) -> dict[str, Any]:
     """Return a copy of ``mode`` with ``limit_power`` set (watts)."""
     number = _as_number(value)
     if number is None or number < 0 or number > 100000:

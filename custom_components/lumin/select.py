@@ -68,7 +68,6 @@ class LuminCircuitCategorySelect(
 
     _attr_has_entity_name = True
     _attr_icon = "mdi:home-automation"
-    _attr_options = list(CATEGORY_OPTIONS)
 
     def __init__(
         self,

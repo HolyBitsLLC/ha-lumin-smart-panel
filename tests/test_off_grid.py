@@ -15,7 +15,6 @@ import pathlib
 import sys
 
 import pytest
-
 from fixtures.ha_stub import load
 
 ROOT = pathlib.Path(__file__).resolve().parents[1]
@@ -619,7 +618,7 @@ def env(pkg):
 
 
 def test_switch_reads_and_toggles_mode(env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, panel, client, _hass_errors = env
     switch_mod = submodule("switch")
     entity = switch_mod.LuminModeSwitch(coordinator, panel, SPM_MODE)
 
@@ -666,7 +665,7 @@ def test_mode_switch_reports_api_failure_as_home_assistant_error(env) -> None:
 
 
 def test_select_category_updates_mode_and_preserves_order(env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, panel, client, _hass_errors = env
     select_mod = submodule("select")
     circuit = next(item for item in CIRCUITS if item["id"] == 103)
     entity = select_mod.LuminCircuitCategorySelect(
@@ -754,7 +753,7 @@ def test_shed_soc_number_defaults_and_writes(env) -> None:
 
 
 def test_protected_switch_and_legacy_summary(env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, panel, client, _hass_errors = env
     client.modes.append(copy.deepcopy(LEGACY_MODE))
     coordinator.data["panels"][GUID]["modes"].append(copy.deepcopy(LEGACY_MODE))
 
@@ -781,7 +780,7 @@ def test_protected_switch_and_legacy_summary(env) -> None:
 
 
 def test_mode_status_sensor_and_active_binary_sensor(env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, panel, _client, _hass_errors = env
     sensor_mod = submodule("sensor")
     binary_mod = submodule("binary_sensor")
 
@@ -806,7 +805,7 @@ def test_mode_status_sensor_and_active_binary_sensor(env) -> None:
 
 
 def test_battery_soc_sensor(env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, panel, _client, _hass_errors = env
     sensor_mod = submodule("sensor")
     sensor = sensor_mod.LuminBatterySocSensor(coordinator, panel, BATTERY)
 
@@ -820,7 +819,7 @@ def test_battery_soc_sensor(env) -> None:
 
 
 def test_platform_setups_create_new_entities(pkg, env) -> None:
-    coordinator, panel, client, hass_errors = env
+    coordinator, _panel, client, _hass_errors = env
     client.modes.append(copy.deepcopy(LEGACY_MODE))
     coordinator.data["panels"][GUID]["modes"].append(copy.deepcopy(LEGACY_MODE))
 
