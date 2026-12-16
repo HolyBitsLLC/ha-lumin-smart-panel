@@ -1,5 +1,12 @@
 # Changelog
 
+## [0.1.5](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.4...v0.1.5) (2026-12-16)
+
+
+### Bug Fixes
+
+* **off-grid:** always create shed SOC numbers and accept battery payload variants ([#26](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/pull/26), [1c81681](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/commit/1c81681aa4bff7dce6ca6dba65c1b6cde91adc9c))
+
 ## [0.1.4](https://github.com/HolyBitsLLC/ha-lumin-smart-panel/compare/v0.1.3...v0.1.4) (2026-12-16)
 
 
